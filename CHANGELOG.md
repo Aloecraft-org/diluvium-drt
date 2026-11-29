@@ -47,6 +47,17 @@ Underneath it the embedded core moves from 0.15.1 to
 
 ### Added
 
+- **`drt p2p --listen-ws <port> --forward <target>`: WebSockets in, one
+  target out.** A fifth p2p role. Each plain WebSocket accepted on the
+  port, on any path, is answered with the `binary` subprotocol and
+  spliced to the one forward: a `host:port`, as websockify does, or a
+  `drt://` peer, called over p2p, so a page reaches a machine behind
+  NAT with one command. The target is this side's; a bare `--forward`,
+  which lets the caller name one, is refused. `--host` says who may
+  connect, `commands.p2p.listen_ws` is the config key, and the
+  `bridge` block's `to` takes a `drt://` peer too. `drt tunnel
+  --listen` runs as this role. Plain ws only: localhost, or behind a
+  TLS terminator.
 - **A match server takes topic and capacity changes without a
   restart, and a parked side renews its token without letting its
   name go.** `drt p2p --match --topics <file>` reads the file again
@@ -71,8 +82,7 @@ Underneath it the embedded core moves from 0.15.1 to
   the close carrying `sent` and `received` byte counts; a program of
   its own reads them on `bridge_in`. New `bridge` feature, in `full`.
   Plain `ws://` only: TLS on `bind` and an Origin allow-list are not
-  built. `drt tunnel --listen` is the same accept loop, and its
-  notice now points here instead of at the `relay` block.
+  built. The block is `drt p2p --listen-ws` (above) under `drt start`.
 - **`net` natively: two `drt start` processes link by address.**
   The `net` connector a page wires over its own transport is now in
   `full` with one built in (`connector-net`, issue #108): WebSocket
@@ -1024,15 +1034,15 @@ Underneath it the embedded core moves from 0.15.1 to
 - **The `tunnel` config block is read as `commands.p2p` for one release**,
   each key warned about with its replacement: `claim` is `relay` (or
   `peer`, without the `rtc:`), `bind` is `ports` (the port only, on
-  127.0.0.1), `to` is `forward`, `park` stays `park`. A
-  `tunnel.listen` key is refused by `drt p2p`. Examples 11, 14 and 19
-  are spelled with the verb and the block.
+  127.0.0.1), `to` is `forward`, `park` stays `park`, and `listen`
+  (an ip:port) is `listen_ws` with `host`. Examples 11, 14 and 19 are
+  spelled with the verb and the block.
 - **`drt tunnel` is `drt p2p` now, and goes away in a release.** A
   call (`drt tunnel wss://…`, `--local`) or a park (`--park … --to`)
   prints the `drt p2p` form of what it was given on stderr and runs
-  as that. `drt tunnel --listen`, the WebSocket to TCP bridge, is not
-  a peer: it still runs, warns, and is the `bridge` block under `drt
-  start` now.
+  as that. `drt tunnel --listen`, the WebSocket to TCP bridge, runs
+  as `drt p2p --listen-ws`, which the `bridge` block is under `drt
+  start`.
 - **`--header 'Name: value'` on the tunnel verbs is `--H name=value`
   on `drt p2p`**, with `auth=<token>` for a bearer token.
 
@@ -1134,12 +1144,12 @@ release and prints its new spelling on stderr; move units and
 | `drt tunnel wss://… --local 127.0.0.1:2222` | `drt p2p --relay wss://… -p 2222` (127.0.0.1 only) |
 | `drt tunnel --park wss://…/park/x?k=… --to 127.0.0.1:22` | `drt p2p --park wss://…/park/x?k=… --forward ssh://127.0.0.1:22` |
 | `--header 'Authorization: Bearer T'` | `--H auth=T` |
-| `drt tunnel --listen 0.0.0.0:8443 --to …` | unchanged, warns; the `bridge` block under `drt start` |
+| `drt tunnel --listen 0.0.0.0:8443 --to …` | `drt p2p --listen-ws 8443 --host 0.0.0.0 --forward …`, or the `bridge` block under `drt start` |
 
 In a config, `tunnel` becomes `commands.p2p`: `claim` is `relay`, `bind` is
-`ports`, `to` is `forward`, `park` is unchanged; a `tunnel` block is
-still read with one warning per key, and `tunnel.listen` is refused
-by `drt p2p`.
+`ports`, `to` is `forward`, `park` is unchanged, `listen` is
+`listen_ws` with `host`; a `tunnel` block is still read with one
+warning per key.
 
 **`drt buildinfo` says more.** `features` is
 `regex,json,msgpack,snapshot`, plus `numeric` in `full` and `web`,
