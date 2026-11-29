@@ -367,7 +367,7 @@ pub enum Command {
     /// program gets.
     #[cfg(feature = "connector-ldap")]
     Ldap(crate::ldap::Args),
-    /// Peer-to-peer sessions (doc/P2P.md): call a peer, park at a
+    /// Peer-to-peer sessions (doc/doc_old/P2P.md): call a peer, park at a
     /// signalling server, listen on a UDP port, or be the signalling
     /// server. With no --relay and no --fallback, no machine other than
     /// the two ends carries a byte of the session; when no such path
@@ -379,7 +379,7 @@ pub enum Command {
     #[cfg(feature = "p2p")]
     P2p(Box<crate::p2p::Args>),
     /// The key-value store a signalling server keeps (`drt p2p --match
-    /// <port> --kv <dir>`, doc/DRT-Signalling.md §10): get, put, rm, ls
+    /// <port> --kv <dir>`, doc/doc_old/DRT-Signalling.md §10): get, put, rm, ls
     /// and watch a key at drt://host[:port]/v1/<topic>/kv/<key>. Values are
     /// UTF-8 text up to 16 KiB; every key has a version, and --if-version
     /// makes a write compare-and-set.
@@ -1135,11 +1135,12 @@ pub fn wire_connectors_with(config: &RootConfig, supplied: &Supplied) -> Result<
 /// handed-in transport; `a_supplied_backing_may_not_shadow_a_builtin`
 /// checks the two agree.
 fn carries_builtin(family: &str) -> bool {
-    let carried: [(&str, bool); 14] = [
+    let carried: [(&str, bool); 15] = [
         ("time", cfg!(feature = "connector-time")),
         ("fs", cfg!(feature = "connector-fs")),
         ("sql", cfg!(feature = "connector-sql")),
         ("crypto", cfg!(feature = "connector-crypto")),
+        ("aloecrypt", cfg!(feature = "connector-aloecrypt")),
         ("data", cfg!(feature = "connector-data")),
         ("ssh", cfg!(feature = "connector-ssh")),
         ("rest", cfg!(feature = "connector-rest")),
@@ -1164,8 +1165,22 @@ fn carries_builtin(family: &str) -> bool {
 /// quiet kind of wrong.
 #[cfg(feature = "plugins")]
 const BUILTIN_FAMILIES: &[&str] = &[
-    "time", "fs", "sql", "crypto", "data", "ssh", "rest", "ssmtp", "ldap", "xmpp", "exec",
-    "socket", "ws", "net", "kv",
+    "time",
+    "fs",
+    "sql",
+    "crypto",
+    "aloecrypt",
+    "data",
+    "ssh",
+    "rest",
+    "ssmtp",
+    "ldap",
+    "xmpp",
+    "exec",
+    "socket",
+    "ws",
+    "net",
+    "kv",
 ];
 
 /// Every plugin family's name, judged before anything is wired.

@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use futures_util::{SinkExt, StreamExt};
 use ldap3_proto::proto::{
     LdapBindCred, LdapBindResponse, LdapFilter, LdapMsg, LdapOp, LdapPartialAttribute, LdapResult,
-    LdapResultCode, LdapSearchResultEntry, LdapSearchScope,
+    LdapResultCode, LdapSearchResultEntry, LdapSearchResultReference, LdapSearchScope,
 };
 use ldap3_proto::LdapCodec;
 use tokio_util::codec::Framed;
@@ -222,6 +222,20 @@ async fn serve(socket: tokio::net::TcpStream, log: Arc<Mutex<Vec<String>>>) {
                 } else {
                     usize::MAX
                 };
+                // A subtree search from the base also answers a search result
+                // reference, as Active Directory does from a domain's root
+                // for its other naming contexts: not an entry, and not to be
+                // followed.
+                if base == BASE
+                    && !matches!(req.scope, LdapSearchScope::Base | LdapSearchScope::OneLevel)
+                {
+                    let reference = LdapSearchResultReference {
+                        uris: vec![format!("ldap://elsewhere.example/cn=zones,{BASE}")],
+                    };
+                    let _ = framed
+                        .send(LdapMsg::new(id, LdapOp::SearchResultReference(reference)))
+                        .await;
+                }
                 for p in matched.iter().take(limit) {
                     let all = req.attrs.is_empty() || req.attrs.iter().any(|a| a == "*");
                     let none = req.attrs.iter().all(|a| a == "1.1") && !req.attrs.is_empty();

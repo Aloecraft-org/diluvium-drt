@@ -84,6 +84,6 @@ the first wireguard example that carries a request end to end in the gate.
 ## What it does not show
 
 The punch. Both ends here know each other's address; `21-wireguard`'s
-rendezvous config and `doc/WireGuard.md` §2 are where a peer with no
+rendezvous config and `doc/doc_old/WireGuard.md` §2 are where a peer with no
 endpoint learns one at run time, and nothing about that changes in this
 mode.
