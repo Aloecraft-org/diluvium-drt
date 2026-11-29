@@ -6,7 +6,7 @@
 
 -- The protocol fixes both names. `exported` is the flag that lets a host see
 -- and attach to a queue at all, and `on_full = "reject"` is the one
--- doc/Hostcall.md states outright: a host that stopped draining becomes a
+-- doc/doc_old/Hostcall.md states outright: a host that stopped draining becomes a
 -- refusal you can see rather than a program parked forever.
 local calls   = queue.declare("host/calls",   { capacity = 8, exported = true, on_full = "reject" })
 local replies = queue.declare("host/replies", { capacity = 8 })

@@ -55,5 +55,5 @@ wires the `kv` connector to one topic URL, so the program cannot reach
 another topic or server. This server runs without `--topics`, so it
 takes no token: whoever reaches the port may read and write, so keep
 `--host` at its loopback default. With `--topics`, kv takes the topic's
-`read` and `write` tokens (`doc/P2P.md` §2.4).
-`doc/DRT-Signalling.md` §10 is the whole protocol.
+`read` and `write` tokens (`doc/doc_old/P2P.md` §2.4).
+`doc/doc_old/DRT-Signalling.md` §10 is the whole protocol.

@@ -2,7 +2,7 @@
 
 The relay, its supervisor, and the two commands on either end of it.
 Copy the directory, replace the keys, run it. See
-[`doc/Relay.md`](../../doc/Relay.md) for what each piece is doing.
+[`doc/doc_old/Relay.md`](../../doc/doc_old/Relay.md) for what each piece is doing.
 
 ```
 openssl rand -hex 24        # once per key; park and caller are different secrets

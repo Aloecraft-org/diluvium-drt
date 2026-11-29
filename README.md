@@ -13,21 +13,21 @@ with different behavior for the same program.
 
 Read [`SPEC.md`](SPEC.md) first — it is the founding spec and the map of this
 repository. [`GUARANTEES.md`](GUARANTEES.md) says what this runtime does and
-does not promise; [`doc/Hostcall.md`](doc/Hostcall.md) is the normative
+does not promise; [`doc/doc_old/Hostcall.md`](doc/doc_old/Hostcall.md) is the normative
 hostcall encoding (moved here from diluvium).
 
 ## Workspace
 
 | crate | what |
 |---|---|
-| [`crates/drt-hostcall`](crates/drt-hostcall) | The hostcall encoding as serde types: request/reply, status enum, token space. Implements `doc/Hostcall.md`. |
+| [`crates/drt-hostcall`](crates/drt-hostcall) | The hostcall encoding as serde types: request/reply, status enum, token space. Implements `doc/doc_old/Hostcall.md`. |
 | [`crates/drt-caps`](crates/drt-caps) | Capability grammar: effect × capability × scope, `host:fs/*` pattern match (same semantics as `dvs_holds`), attenuation check, provenance chain. |
 | [`crates/drt-config`](crates/drt-config) | Manifest/config schema. The serde types are the source of truth; one shape at every depth — host-config and spawn-request are the same object. |
-| [`crates/drt-platform`](crates/drt-platform) | The leaf adapters: clock, entropy, the fs backend (a disk, or a page's memory) and stdio, `cfg`-gated per target so nothing above them is. See [`doc/Wasm.md`](doc/Wasm.md). |
+| [`crates/drt-platform`](crates/drt-platform) | The leaf adapters: clock, entropy, the fs backend (a disk, or a page's memory) and stdio, `cfg`-gated per target so nothing above them is. See [`doc/doc_old/Wasm.md`](doc/doc_old/Wasm.md). |
 | [`crates/drt-connector`](crates/drt-connector) | The `Connector` trait, registry, capability gating, and the dispatcher that guarantees every drained request is answered. Mocks implement the same trait; guests cannot tell. |
 | [`crates/drt-swarm`](crates/drt-swarm) | The swarm: `dvs.c` semantics ported over the `Engine` seam (instance table, attenuated caps with provenance, lifecycle drain, budgets, hibernation + `wake_on_message`); the snapshot store; endpoint refs. |
 | [`crates/drt`](crates/drt) | The binary: `run` \| `start` \| `repl` \| `p2p` \| `ssh` \| `ldap` \| `ps` — see SPEC.md §13a. |
-| [`crates/drt-web`](crates/drt-web) | The browser tier: the same `drt`, C core linked in, behind a terminal contract a page attaches xterm.js to. See [`doc/Browser.md`](doc/Browser.md). |
+| [`crates/drt-web`](crates/drt-web) | The browser tier: the same `drt`, C core linked in, behind a terminal contract a page attaches xterm.js to. See [`doc/doc_old/Browser.md`](doc/doc_old/Browser.md). |
 | [`connectors/`](connectors) | Connector implementations, each feature-gated: `time`, `crypto`, `aloecrypt` (ML-DSA signatures and ML-KEM encryption from aloecrypt_core, every private key a label in the host), `fs`, `sql` and `data` (each a granted directory), `rest` and `ssmtp` (each an allowlist), `ldap` (one directory server and a subtree of it: `host:ldap/bind` checks a password and answers the user's groups, `host:ldap/search`, and `drt ldap` from a terminal), `xmpp` (one chat account: a program holds sessions by handle to send, receive and set presence, never the password, and writes only to whom the scope allows), `ssh` (client, `host:ssh/exec` and the interactive `host:ssh/shell`), `exec` (local, `host:exec/run`, wired only by name and announced when it is), `socket` and `ws` (each an allowlist; `ws` is what `stdlib:browser-access` signals over), `net` (a connection to an address a node holds by handle; natively WebSocket both ways, in a page over a transport the page hands in), `kv` (one topic of a signalling server's kv store), and `listen`, the inbound half. |
 
 ## Building
@@ -105,7 +105,7 @@ bash (with the bash-completion package), zsh, fish and PowerShell; zsh
 outside `/usr/local` and PowerShell need one line in your profile, which
 the install prints.
 
-Or take the binary yourself. The names are `doc/ALIGNMENT.md` §4's,
+Or take the binary yourself. The names are `doc/doc_old/ALIGNMENT.md` §4's,
 `drt_<os>_<arch>[_<libc>]`, the profile last:
 
 ```sh
@@ -122,7 +122,7 @@ Every release carries `BUILDINFO.txt` and `SHA256SUMS.txt`. `BUILDINFO`
 names the diluvium revision inside the binary and the dv ABI it speaks —
 `drt buildinfo` asks the binary itself, so "which diluvium is in here" is
 read off the artifact rather than inferred from a tag. See
-[`doc/Release.md`](doc/Release.md).
+[`doc/doc_old/Release.md`](doc/doc_old/Release.md).
 
 Tab completion: add `eval "$(drt completions bash)"` to `~/.bashrc`, or
 `eval "$(drt completions zsh)"` to `~/.zshrc` after `compinit`. In
@@ -146,7 +146,7 @@ drt p2p --match 8443 --kv ./kv       # ... keeping a kv store; drt kv get|put|ls
 drt p2p --match 8443 --status-token-file ./tok   # ... with GET /v1/status; get-drt.sh status-page fetches the page
 drt --config jwks.json start         # stdlib:jwks: signing keys' public halves, at /.well-known/jwks.json
 drt --config p2p.json p2p            # any role, with the token in a 0600 file
-drt start --config session.json      # stdlib:session: LDAP sign-in, TOTP or webhook, forward auth (doc/Session.md)
+drt start --config session.json      # stdlib:session: LDAP sign-in, TOTP or webhook, forward auth (doc/doc_old/Session.md)
 drt --config nc.json netcheck        # what can this network do, with the evidence
 drt --config st.json start           # a STUN server: what address did that come from
 drt --config br.json start           # a websockify-style bridge: a page's WebSocket in, one TCP target out
@@ -165,14 +165,14 @@ the whole difference between a config and a deployment. A deployment that
 does more than report — a relay that is *asked* before it admits a leg —
 names its own program instead, which is what `examples/rendezvous` is.
 
-[`doc/Relay.md`](doc/Relay.md) is the SSH-to-anything-from-anywhere recipe,
+[`doc/doc_old/Relay.md`](doc/doc_old/Relay.md) is the SSH-to-anything-from-anywhere recipe,
 including the control plane a supervisor uses for presence, metering and
 arbitration.
 
 The device half can also be a browser tab: a page that parks a leg runs an
 SSH server, and the caller line above is unchanged — same client, same
 `ProxyCommand`, a terminal inside a page.
-[`doc/Browser.md`](doc/Browser.md) is the recipe.
+[`doc/doc_old/Browser.md`](doc/doc_old/Browser.md) is the recipe.
 
 **Reaching a machine that has no address** is a ladder, and every rung is
 above: `netcheck` says what the network can do, `stun` measures the NAT
@@ -180,7 +180,7 @@ mapping that decides it, the relay carries what cannot be reached directly,
 `turn` carries what a browser needs — and `wireguard` is what runs *over* a path
 once there is one, so `ssh/exec` and `rest` reach a fetchpoint with no new
 plumbing, because it is just an IP address.
-[`doc/WireGuard.md`](doc/WireGuard.md) sizes that last rung honestly,
+[`doc/doc_old/WireGuard.md`](doc/doc_old/WireGuard.md) sizes that last rung honestly,
 including what is and is not proven about hole punching.
 
 `drt ps` reaches a deployment running in another process over its `ssh`
@@ -192,7 +192,7 @@ A seams-only build (`--no-default-features`) compiles the traits without the
 C core. The wasm targets link the C core in — `drt` itself builds for
 `wasm32-wasip2` and runs under wasmtime, and `drt-web` is the same runtime
 for a page, where the examples pass through an in-page shell in Chromium;
-the plan and the recipes for both are [`doc/Wasm.md`](doc/Wasm.md).
+the plan and the recipes for both are [`doc/doc_old/Wasm.md`](doc/doc_old/Wasm.md).
 
 ## Writing a program
 
@@ -229,7 +229,7 @@ before the program starts and compiles what it finds, so `require` is a
 lookup in a table that already exists — no search path, no filesystem, no
 capability, and nothing reachable outside the directory the node ships as.
 [`examples/25-modules`](examples/25-modules) is the shortest version and
-[`doc/Modules.md`](doc/Modules.md) is the mechanism.
+[`doc/doc_old/Modules.md`](doc/doc_old/Modules.md) is the mechanism.
 
 **`time.now()` does not exist, and the error is misleading.** `time` *is* a
 library — the pure calendar one, `time.iso` / `time.parse` / `time.fields` —
@@ -244,7 +244,7 @@ inside, run it two ways and compare;
 [`examples/12-under-the-hood`](examples/12-under-the-hood) makes two of these
 calls twice — by hand on the raw `host/calls` queue pair, then through the
 library — which is what every call above does underneath.
-[`doc/HostBaseline.md`](doc/HostBaseline.md) says which of these every DRT host
+[`doc/doc_old/HostBaseline.md`](doc/doc_old/HostBaseline.md) says which of these every DRT host
 must answer — the browser tier included — and the rules that make an absent one
 safe rather than mysterious.
 

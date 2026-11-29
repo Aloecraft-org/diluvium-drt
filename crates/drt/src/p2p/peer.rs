@@ -6,8 +6,9 @@
 //!
 //! ## surface block
 //!
-//! - Entry points: [`Peer::parse`], [`PortMap::parse`], [`ForwardSpec::parse`],
-//!   [`HostSpec::parse`], [`fingerprint`], [`fingerprint_text`].
+//! - Entry points: [`Peer::parse`], [`Peer::parse_named`], [`PortMap::parse`],
+//!   [`ForwardSpec::parse`], [`HostSpec::parse`], [`fingerprint`],
+//!   [`fingerprint_text`].
 //! - Configurable: none; the shapes are the proposal's.
 //! - Fan-out: [`How`], the three ways a peer is reached (a signalling
 //!   request, a record in hand, a WebSocket leg); [`ForwardSpec`], the
@@ -50,6 +51,18 @@ impl Peer {
     /// The forms of `doc/P2P.md` §3. A bare word is a file when one of
     /// that name exists, and a host otherwise.
     pub fn parse(s: &str) -> Result<Peer, String> {
+        Peer::read(s, true)
+    }
+
+    /// [`Peer::parse`] for an address someone else wrote: a relay reading
+    /// the destination its caller named. A bare word is always a host,
+    /// never a file: a path is the writer's, and reading it here would be
+    /// reading this machine's disk on a stranger's say-so.
+    pub fn parse_named(s: &str) -> Result<Peer, String> {
+        Peer::read(s, false)
+    }
+
+    fn read(s: &str, files: bool) -> Result<Peer, String> {
         let s = s.trim();
         if s.is_empty() {
             return Err("a peer address is empty".into());
@@ -61,14 +74,14 @@ impl Peer {
             });
         }
         let Some((scheme, rest)) = s.split_once("://") else {
-            if Path::new(s).is_file() {
+            if files && Path::new(s).is_file() {
                 let text = std::fs::read_to_string(s).map_err(|e| format!("{s}: {e}"))?;
                 return Ok(Peer {
                     how: How::Record(record(text.trim())?),
                     service: None,
                 });
             }
-            return Peer::parse(&format!("drt://{s}"));
+            return Peer::read(&format!("drt://{s}"), files);
         };
         let scheme = scheme.to_ascii_lowercase();
         match scheme.as_str() {

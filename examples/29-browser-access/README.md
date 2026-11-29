@@ -3,7 +3,7 @@
 A browser reaching this host directly, with this host doing its own
 signalling. The two sides swap one small record each, once, over an
 ordinary HTTP request, and then talk over WebRTC with nothing in between.
-The request is the caller's half of `doc/DRT-Signalling.md`, under the
+The request is the caller's half of `doc/doc_old/DRT-Signalling.md`, under the
 name `box`, so any caller of that profile reaches this host unchanged.
 
 ## Run it
@@ -71,4 +71,4 @@ closed it with the reason.
 
 **With no program at all**, `"direct": true` in the `webrtc` block lets a
 browser holding the record connect with nothing sent back
-(`doc/BrowserAccess.md` §3.4): `ssh.html#rtc=<record>&user=you`.
+(`doc/doc_old/BrowserAccess.md` §3.4): `ssh.html#rtc=<record>&user=you`.

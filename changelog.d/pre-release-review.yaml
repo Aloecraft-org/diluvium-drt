@@ -1,0 +1,28 @@
+fixed:
+  - |
+    **A crypto call naming a key cannot take the process down.** An error
+    that quoted a caller's key or label name cut it at 64 bytes, and a
+    name with a multi-byte character across that cut made the host
+    panic, ending every node under `drt start`. The quote is cut on a
+    character boundary.
+  - |
+    **The `ldap` connector skips search result references.** A directory
+    that answered one (a referral object under the base; Active Directory
+    on a subtree search from a domain's root) made `bind`, `groups` and
+    `search` panic the host. References are skipped, and still not
+    followed.
+  - |
+    **`drt p2p --fallback` is taken only when no direct path exists.** It
+    was taken on any failure of the direct attempt, so a `--fingerprint`
+    that differed, or a signalling server's refusal, sent the call through
+    the fallback, which cannot check a fingerprint. Such a call now fails
+    with the refusal.
+  - |
+    **A relay never reads a caller's destination as a file.** `drt p2p
+    <record file> --relay <peer>` sends the record the file holds, where
+    it sent the path for the relay to look up on its own disk; a relay
+    reads the destination as an address or a record only.
+  - |
+    **A backing or a plugin named `aloecrypt` is refused**, as one named
+    for any other builtin family is; it was accepted and then lost to the
+    builtin.

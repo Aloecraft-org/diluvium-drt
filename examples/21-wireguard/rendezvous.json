@@ -1,7 +1,7 @@
 {
   "_comment": "A rendezvous fetchpoint: it learns its peers at run time. Checked, not run: `drt wg check --config rendezvous.json`.",
 
-  "_program": "example: omits the supervisor that reads wg_in and writes wg_out; that program is the rendezvous, and doc/WireGuard.md §2 has its shape. `stdlib:wg` is not it -- a reader reports and does not answer, and this deployment must answer.",
+  "_program": "example: omits the supervisor that reads wg_in and writes wg_out; that program is the rendezvous, and doc/doc_old/WireGuard.md §2 has its shape. `stdlib:wg` is not it -- a reader reports and does not answer, and this deployment must answer.",
 
   "wireguard": {
     "listen_port": 51820,

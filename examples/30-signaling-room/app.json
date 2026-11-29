@@ -1,5 +1,5 @@
 {
-  "_comment": "A signalling server for doc/DRT-Signalling.md, serving one name. conn_deadline_ms is past room.dlua's hold time, so a call nobody answers gets the program's 504, not the listener's. Behind a TLS terminator for pages on an https origin.",
+  "_comment": "A signalling server for doc/doc_old/DRT-Signalling.md, serving one name. conn_deadline_ms is past room.dlua's hold time, so a call nobody answers gets the program's 504, not the listener's. Behind a TLS terminator for pages on an https origin.",
   "program": { "path": "app.dlua" },
   "args": {
     "name": "page",
