@@ -7,12 +7,15 @@
 //! - [`decode`] — one frame off the front of a buffer, or `Ok(None)` when
 //!   the buffer does not hold a whole one yet.
 //! - [`next_wire_id`] — the next id, host-global (see below).
-//! - [`Request`], [`Reply`], [`ReplyBody`], [`PluginError`] — the frames.
+//! - [`decode_from_plugin`] — the same, for the host's side, where a
+//!   frame is one of two kinds.
+//! - [`Request`], [`Reply`], [`ReplyBody`], [`PluginError`] — the frames
+//!   of a call. [`Push`] — what a plugin says unprompted.
 //! - [`PluginError::failed`], [`PluginError::declined`] — the two errors a
 //!   plugin may say, by who is at fault.
 //!
-//! - [`hello`], [`hello_scope`] — the arguments of the one call the host
-//!   makes on its own behalf, written and read.
+//! - [`hello`], [`hello_scope`], [`hello_push`] — the arguments of the one
+//!   call the host makes on its own behalf, written and read.
 //!
 //! Configurable values:
 //! - [`PROTOCOL_VERSION`] — the `version` field every frame carries.
@@ -25,6 +28,8 @@
 //! - [`ErrorClass`] — `transport`, `plugin`, `capability`, and who may say
 //!   each one. `denied` is deliberately absent; see the type.
 //! - [`ReplyBody`] — a value or an error, the only two a reply can be.
+//! - [`FromPlugin`] — a reply or a push, the only two things a plugin may
+//!   send. [`PushBody`] — a notice or an ending, the only two pushes.
 //!
 //! # Why these choices
 //!
@@ -72,13 +77,25 @@ pub const HOST_FAMILY: &str = "drt";
 /// `ok` accepts the scope and an error refuses it.
 pub const HELLO_TARGET: &str = "drt/hello";
 
-/// The hello's arguments: the family the plugin was wired as, and the
-/// scope, nil when the deployment wrote none.
-pub fn hello(family: &str, scope: Option<&rmpv::Value>) -> rmpv::Value {
+/// The hello's arguments: the family the plugin was wired as; the scope,
+/// nil when the deployment wrote none; and whether this host listens for
+/// [`Push`] frames from it. A plugin that was sent no hello, or one
+/// without `push`, must send none: a host that does not listen for them
+/// reads one as a broken stream.
+pub fn hello(family: &str, scope: Option<&rmpv::Value>, push: bool) -> rmpv::Value {
     rmpv::Value::Map(vec![
         ("family".into(), family.into()),
         ("scope".into(), scope.cloned().unwrap_or(rmpv::Value::Nil)),
+        ("push".into(), push.into()),
     ])
+}
+
+/// Whether a hello's arguments say the host listens for pushes.
+pub fn hello_push(args: Option<&rmpv::Value>) -> bool {
+    args.and_then(|a| a.as_map())
+        .and_then(|fields| fields.iter().find(|(key, _)| key.as_str() == Some("push")))
+        .and_then(|(_, push)| push.as_bool())
+        .unwrap_or(false)
 }
 
 /// The scope out of a hello's arguments, `None` when the deployment wrote
@@ -131,6 +148,61 @@ pub struct Reply {
 pub enum ReplyBody {
     Ok { value: rmpv::Value },
     Err { error: PluginError },
+}
+
+/// Something a plugin says unprompted, plugin to host. It carries no id,
+/// which is what tells it from a [`Reply`]: it answers no call.
+///
+/// On the wire, `{version, notice: {queue, message}}` or
+/// `{version, ended: "<why>"}`. A plugin may send these only to a host
+/// that said it listens (the hello's `push`), and only a plugin whose
+/// manifest says `"pushes": true` is listened to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Push {
+    pub version: u32,
+    #[serde(flatten)]
+    pub body: PushBody,
+}
+
+/// The two things a plugin may say unprompted. Both are about the node
+/// its process belongs to, which is the only node a plugin can speak to:
+/// it is not told who called it, and it has a process per node instead.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PushBody {
+    /// A message for one of the node's queues: something became ready, a
+    /// frame arrived, a timer fired. Delivered as any push into that
+    /// queue, which is what wakes a node parked waiting on it.
+    Notice { queue: String, message: rmpv::Value },
+    /// What the node exists to serve has ended, in a sentence. The
+    /// runtime ends the node and tells its parent why.
+    Ended(String),
+}
+
+impl Push {
+    pub fn notice(queue: impl Into<String>, message: rmpv::Value) -> Self {
+        Push {
+            version: PROTOCOL_VERSION,
+            body: PushBody::Notice {
+                queue: queue.into(),
+                message,
+            },
+        }
+    }
+
+    pub fn ended(why: impl Into<String>) -> Self {
+        Push {
+            version: PROTOCOL_VERSION,
+            body: PushBody::Ended(why.into()),
+        }
+    }
+}
+
+/// Anything a plugin may send.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FromPlugin {
+    Reply(Reply),
+    Push(Push),
 }
 
 /// A failure the plugin is reporting about a call it accepted.
@@ -250,9 +322,84 @@ pub fn decode<'a, T: Deserialize<'a>>(buf: &'a [u8]) -> Result<Option<(T, usize)
     Ok(Some((frame, end)))
 }
 
+/// One frame off the front of what a plugin sent: a reply, or a push.
+///
+/// A reply is tried first because it is nearly every frame. A body that
+/// is neither is refused with the reply's reason, which is the one a
+/// plugin author is most likely to have meant.
+pub fn decode_from_plugin(buf: &[u8]) -> Result<Option<(FromPlugin, usize)>, FrameError> {
+    match decode::<Reply>(buf) {
+        Ok(Some((reply, used))) => Ok(Some((FromPlugin::Reply(reply), used))),
+        Ok(None) => Ok(None),
+        Err(not_a_reply @ FrameError::Malformed(_)) => match decode::<Push>(buf) {
+            Ok(Some((push, used))) => Ok(Some((FromPlugin::Push(push), used))),
+            _ => Err(not_a_reply),
+        },
+        Err(e) => Err(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A push crosses the wire in the shape the type documents, and the
+    /// host tells it from a reply by what it is rather than by guessing.
+    #[test]
+    fn a_push_is_told_from_a_reply() {
+        let notice = Push::notice("inbox", rmpv::Value::from("ready"));
+        let ended = Push::ended("the bus went away");
+        let reply = Reply {
+            version: PROTOCOL_VERSION,
+            id: 3,
+            is_final: true,
+            body: ReplyBody::Ok {
+                value: rmpv::Value::Nil,
+            },
+        };
+        let mut bytes = encode(&notice).unwrap();
+        bytes.extend(encode(&reply).unwrap());
+        bytes.extend(encode(&ended).unwrap());
+
+        let mut seen = Vec::new();
+        let mut at = 0;
+        while let Some((frame, used)) = decode_from_plugin(&bytes[at..]).unwrap() {
+            seen.push(frame);
+            at += used;
+        }
+        assert_eq!(
+            seen,
+            vec![
+                FromPlugin::Push(notice),
+                FromPlugin::Reply(reply),
+                FromPlugin::Push(ended)
+            ]
+        );
+    }
+
+    /// The wire shape itself, spelled out, because a plugin in another
+    /// language writes it by hand.
+    #[test]
+    fn a_push_has_the_documented_keys() {
+        let body = |push: &Push| -> rmpv::Value {
+            rmp_serde::from_slice(&encode(push).unwrap()[LENGTH_PREFIX..]).unwrap()
+        };
+        let key = |v: &rmpv::Value, k: &str| -> rmpv::Value {
+            v.as_map()
+                .and_then(|m| m.iter().find(|(key, _)| key.as_str() == Some(k)))
+                .map(|(_, v)| v.clone())
+                .unwrap_or_else(|| panic!("no '{k}' in {v}"))
+        };
+
+        let notice = body(&Push::notice("inbox", rmpv::Value::from(7)));
+        assert_eq!(key(&notice, "version").as_u64(), Some(1));
+        let inner = key(&notice, "notice");
+        assert_eq!(key(&inner, "queue").as_str(), Some("inbox"));
+        assert_eq!(key(&inner, "message").as_u64(), Some(7));
+
+        let ended = body(&Push::ended("gone"));
+        assert_eq!(key(&ended, "ended").as_str(), Some("gone"));
+    }
 
     fn a_request() -> Request {
         Request {

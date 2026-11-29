@@ -78,6 +78,17 @@
 //! which is the C host's behaviour and what keeps a plugin written for
 //! that host working here unchanged.
 //!
+//! # What a plugin says unprompted
+//!
+//! A builtin that holds something for a node -- a socket, a connection --
+//! tells the node when it becomes readable, and ends the node when what
+//! it exists to serve is gone ([`Connector::notices`],
+//! [`Connector::ended`]). A plugin whose manifest says `"pushes": true`
+//! does the same with a [`frame::Push`], and it is addressed to the node
+//! its process belongs to: that is the only node a plugin can speak to,
+//! and the reason only a `node` plugin may push. Both are asked every
+//! step, so [`PluginConnector::gather`] is a look and never a wait.
+//!
 //! What qualifies as a scope is the plugin's to say, because the host
 //! cannot express it: a CAN plugin's scope names interfaces and frame
 //! ids, and nothing compiled into this binary knows what those are. So
@@ -90,10 +101,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use drt_caps::{Scope, ScopeType};
-use drt_connector::{Asker, CallError, CallResult, Caller, Connector};
+use drt_connector::{Asker, CallError, CallResult, Caller, Connector, Notice};
 
 use crate::channel::{Channel, ChannelError};
-use crate::frame::{self, ErrorClass, Reply, ReplyBody};
+use crate::frame::{self, ErrorClass, PushBody, Reply, ReplyBody};
 use crate::manifest::{Manifest, Scope as PluginScope, Transport, Wiring};
 use crate::session::{Session, SessionError};
 
@@ -109,6 +120,17 @@ pub struct PluginConnector {
     /// one, and a `BTreeMap` rather than a hash so that `finish`'s report
     /// comes out in a stable order.
     instances: Mutex<BTreeMap<Caller, Instance>>,
+    /// What the plugin's processes have said unprompted and the runtime
+    /// has not collected yet. Locked after `instances`, never before.
+    unprompted: Mutex<Unprompted>,
+}
+
+/// Pushes gathered off every instance, sorted by which question of the
+/// runtime's they answer.
+#[derive(Default)]
+struct Unprompted {
+    notices: Vec<Notice>,
+    ended: Vec<(Caller, String)>,
 }
 
 /// One running plugin process, and where it stands with its scope.
@@ -162,6 +184,7 @@ impl PluginConnector {
             name: name.into(),
             manifest,
             instances: Mutex::new(BTreeMap::new()),
+            unprompted: Mutex::new(Unprompted::default()),
         })
     }
 
@@ -192,6 +215,34 @@ impl PluginConnector {
     /// The manifest, for a caller that reports what is wired.
     pub fn manifest(&self) -> &Manifest {
         &self.manifest
+    }
+
+    /// Step every instance once and file what each has pushed, under the
+    /// node it belongs to. A look and never a wait: both of the runtime's
+    /// questions reach here every step.
+    ///
+    /// A session that fails while being stepped says so to its next call,
+    /// as it would have: the failure is sticky, and this is not a caller.
+    fn gather(&self) {
+        if !self.manifest.pushes {
+            return;
+        }
+        let (Ok(mut table), Ok(mut said)) = (self.instances.lock(), self.unprompted.lock()) else {
+            return;
+        };
+        for (key, instance) in table.iter_mut() {
+            let _ = instance.session.poll();
+            for push in instance.session.pushed() {
+                match push.body {
+                    PushBody::Notice { queue, message } => said.notices.push(Notice {
+                        owner: *key,
+                        queue,
+                        message,
+                    }),
+                    PushBody::Ended(why) => said.ended.push((*key, why)),
+                }
+            }
+        }
     }
 
     /// How many processes are running, for the `Debug` impl.
@@ -380,6 +431,24 @@ impl Connector for PluginConnector {
         }
     }
 
+    /// The nodes whose plugin said what they exist to serve has ended.
+    fn ended(&self) -> Vec<(Caller, String)> {
+        self.gather();
+        self.unprompted
+            .lock()
+            .map(|mut said| std::mem::take(&mut said.ended))
+            .unwrap_or_default()
+    }
+
+    /// What the plugin's processes have to tell their nodes.
+    fn notices(&self) -> Vec<Notice> {
+        self.gather();
+        self.unprompted
+            .lock()
+            .map(|mut said| std::mem::take(&mut said.notices))
+            .unwrap_or_default()
+    }
+
     /// One node is gone; its plugin goes with it.
     ///
     /// Only a `node` plugin has anything here. A `root` instance is not
@@ -488,19 +557,30 @@ impl PluginConnector {
             Transport::Tcp => return Err(CallError::new(tcp_has_no_address(self.family()))),
         };
         let mut session = Session::new(channel, self.manifest.max_inflight);
-        let greeting = match self.manifest.wiring {
-            Wiring::Own => Greeting::Sent(
+        if self.manifest.pushes {
+            session = session.listening();
+        }
+        // A hello for a plugin that declared something a C-host plugin
+        // does not have: a scope of its own, or pushes, which it must be
+        // told this host listens for. No hello otherwise: the C host
+        // sends none, and a plugin that declared neither was written
+        // expecting none. `inherit` is refused a scope at load
+        // (`InheritedScope`), so it has none to be sent.
+        let greeting = if self.manifest.pushes || self.manifest.wiring == Wiring::Own {
+            let scope = match self.manifest.wiring {
+                Wiring::Own => scope.map(|s| &s.0),
+                Wiring::None | Wiring::Inherit { .. } => None,
+            };
+            Greeting::Sent(
                 session
                     .begin(
                         frame::HELLO_TARGET,
-                        Some(frame::hello(self.family(), scope.map(|s| &s.0))),
+                        Some(frame::hello(self.family(), scope, self.manifest.pushes)),
                     )
                     .map_err(|e| self.said(e))?,
-            ),
-            // No hello: the C host sends none, and a plugin that declared
-            // no wiring was written expecting none. `inherit` is refused a
-            // scope at load (`InheritedScope`), so it has none to be sent.
-            Wiring::None | Wiring::Inherit { .. } => Greeting::Done,
+            )
+        } else {
+            Greeting::Done
         };
         Ok(Instance { session, greeting })
     }

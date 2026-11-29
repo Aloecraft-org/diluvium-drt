@@ -196,6 +196,13 @@ pub enum ManifestError {
     ExecNotAbsolute(String),
 
     #[error(
+        "the plugin manifest says it pushes and declares scope 'root'; a root \
+         plugin serves several nodes and cannot tell them apart, so it has \
+         nobody to push to. A plugin that pushes is scoped 'node'"
+    )]
+    RootCannotPush,
+
+    #[error(
         "the plugin manifest sets {field} to 0, and a plugin that can {consequence} is not wired"
     )]
     ZeroLimit {
@@ -220,6 +227,8 @@ struct Wire {
     dial_back_timeout_ms: Option<u64>,
     #[serde(default)]
     wiring: Wiring,
+    #[serde(default)]
+    pushes: bool,
 }
 
 /// A plugin's own declaration: the family it answers, how to reach it, and
@@ -250,6 +259,13 @@ pub struct Manifest {
     pub dial_back_timeout_ms: u64,
     /// What wiring scope a deployment may hand it.
     pub wiring: Wiring,
+    /// Whether it says things unprompted (`frame::Push`): a message for
+    /// one of its node's queues, or that what the node exists to serve
+    /// has ended. Declared, because a host that was not told listens for
+    /// none and treats one as a broken stream. `node` scope only: a push
+    /// is addressed to the node the process belongs to, and a `root`
+    /// process belongs to none.
+    pub pushes: bool,
 }
 
 /// What a deployment may raise or lower over the manifest's own numbers.
@@ -398,6 +414,10 @@ impl Manifest {
             });
         }
 
+        if wire.pushes && scope == Scope::Root {
+            return Err(ManifestError::RootCannotPush);
+        }
+
         Ok(Manifest {
             family,
             transport,
@@ -407,6 +427,7 @@ impl Manifest {
             call_timeout_ms,
             dial_back_timeout_ms,
             wiring: wire.wiring,
+            pushes: wire.pushes,
         })
     }
 }
@@ -438,6 +459,22 @@ mod tests {
         assert_eq!(m.max_inflight, DEFAULT_MAX_INFLIGHT);
         assert_eq!(m.call_timeout_ms, DEFAULT_CALL_TIMEOUT_MS);
         assert_eq!(m.wiring, Wiring::None);
+    }
+
+    /// Pushing is declared, and only by a plugin that has one node to
+    /// push to.
+    #[test]
+    fn pushing_is_declared_and_is_a_node_plugins() {
+        assert!(!parse(r#"{"family":"e","transport":"tcp"}"#).unwrap().pushes);
+        assert!(
+            parse(r#"{"family":"e","transport":"tcp","pushes":true}"#)
+                .unwrap()
+                .pushes
+        );
+        assert_eq!(
+            parse(r#"{"family":"e","transport":"tcp","scope":"root","pushes":true}"#),
+            Err(ManifestError::RootCannotPush)
+        );
     }
 
     /// The host's own family is not a plugin's to take: the hello is a

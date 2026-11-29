@@ -6,7 +6,7 @@ added:
     that no program can make, and answers whether the scope will do. What
     qualifies is the plugin's to define, so a plugin can bound itself in
     terms the host has no words for. A refusal is every later call's
-    error, in the plugin's words. `drt_plugin::plugin::serve_scoped` is
+    error, in the plugin's words. `drt_plugin::plugin::serve_with` is
     the plugin's side. A manifest that declares no wiring is sent no
     hello, as under diluvium's own host.
 changed:

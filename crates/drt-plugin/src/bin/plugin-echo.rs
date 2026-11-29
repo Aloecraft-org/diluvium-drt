@@ -35,6 +35,10 @@
 //!   the scope is the word `refuse`, so a test can see both answers.
 //! - `echo/scope` — answer with whether a hello arrived and the scope it
 //!   carried, which is how a test tells "handed nil" from "never greeted".
+//! - `echo/notify` — push the args as a notice for the queue `inbox`,
+//!   then answer. `echo/end` — push an ending, then answer. Whether the
+//!   host said it listens is not checked, on purpose: that is how a test
+//!   sees what a host does with a push nobody announced.
 //! - `echo/stall` — stay alive and never answer, so the host's call
 //!   deadline is what ends the call.
 //! - `echo/quit` — exit without answering, so the host sees a plugin that
@@ -142,6 +146,20 @@ fn answer<C: Read + Write + ?Sized>(
                 message: "the fixture was asked to fail".into(),
             },
         },
+        "echo/notify" | "echo/end" => {
+            let push = if request.target == "echo/end" {
+                frame::Push::ended("the fixture was asked to end")
+            } else {
+                frame::Push::notice("inbox", request.args.unwrap_or(rmpv::Value::Nil))
+            };
+            let bytes = frame::encode(&push).expect("a push this fixture built must encode");
+            if channel.write_all(&bytes).is_err() {
+                return false;
+            }
+            ReplyBody::Ok {
+                value: rmpv::Value::Nil,
+            }
+        }
         "echo/quit" => return false,
         // Alive, reading, and never answering: the plugin that is working
         // on something and has not finished. `echo/quit` cannot stand in

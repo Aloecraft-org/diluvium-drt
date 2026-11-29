@@ -330,3 +330,100 @@ fn the_manifest_decides_whether_a_scope_may_be_written() {
     let refusal = inherits.validate(Some(&scope)).expect_err("not built");
     assert!(refusal.contains("inherit 'rest's scope"), "{refusal}");
 }
+
+// What a plugin says unprompted.
+
+/// A `node` plugin, which is the only kind with a node to push to.
+fn pushing_connector(extra: &str) -> PluginConnector {
+    let exec = env!("CARGO_BIN_EXE_plugin-echo");
+    let manifest = Manifest::parse(
+        format!(r#"{{"family":"echo","transport":"spawn","exec":"{exec}"{extra}}}"#).as_bytes(),
+    )
+    .expect("the fixture's manifest parses");
+    PluginConnector::new("echo", manifest).expect("a node manifest is served")
+}
+
+fn call_as(
+    c: &PluginConnector,
+    caller: Caller,
+    target: &str,
+    args: Option<rmpv::Value>,
+) -> drt_connector::CallResult {
+    let asker = Asker {
+        caller,
+        grants: &[],
+    };
+    pollster::block_on(c.call_as(&asker, target, args, None))
+}
+
+/// Ask until `look` has something, the way the drive loop asks every step.
+fn within<T>(mut look: impl FnMut() -> Vec<T>) -> Vec<T> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let seen = look();
+        if !seen.is_empty() || Instant::now() >= deadline {
+            return seen;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A notice a plugin pushes reaches the node its process belongs to, on
+/// the queue the plugin named, and is handed over once.
+#[test]
+fn a_notice_reaches_the_node_the_plugin_belongs_to() {
+    let c = pushing_connector(r#","pushes":true"#);
+    let node = Caller::Node(7);
+    call_as(&c, node, "echo/notify", Some("a frame arrived".into())).expect("an answer");
+
+    let notices = within(|| c.notices());
+    assert_eq!(
+        notices,
+        vec![drt_connector::Notice {
+            owner: node,
+            queue: "inbox".into(),
+            message: "a frame arrived".into(),
+        }]
+    );
+    assert!(c.notices().is_empty(), "each notice is said once");
+    assert!(c.ended().is_empty(), "and a notice is not an ending");
+}
+
+/// An ending a plugin pushes names the node it belongs to, so the runtime
+/// ends that node and no other.
+#[test]
+fn an_ending_names_the_node_the_plugin_belongs_to() {
+    let c = pushing_connector(r#","pushes":true"#);
+    let (one, other) = (Caller::Node(3), Caller::Node(4));
+    call_as(&c, other, "echo/say", None).expect("a second node, with a process of its own");
+    call_as(&c, one, "echo/end", None).expect("an answer");
+
+    let ended = within(|| c.ended());
+    assert_eq!(
+        ended,
+        vec![(one, "the fixture was asked to end".to_string())]
+    );
+    assert!(c.ended().is_empty(), "each ending is said once");
+}
+
+/// A plugin whose manifest does not say it pushes is not listened to. A
+/// push from it is a broken stream, said to the next call by name, and
+/// never a message quietly dropped.
+#[test]
+fn a_push_from_a_plugin_that_never_said_it_pushes_ends_it() {
+    let c = pushing_connector("");
+    let node = Caller::Node(7);
+    // The push and the reply arrive together, and the push is first: the
+    // call that provoked it may be the one that hears.
+    let first = call_as(&c, node, "echo/notify", None);
+    let said = match first {
+        Err(e) => e.detail,
+        Ok(_) => {
+            call_as(&c, node, "echo/say", None)
+                .expect_err("a session that ended")
+                .detail
+        }
+    };
+    assert!(said.contains("does not say it pushes"), "{said}");
+    assert!(c.notices().is_empty());
+}
