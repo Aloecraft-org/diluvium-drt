@@ -1,5 +1,0 @@
-fixed:
-  - |
-    **`drt p2p --help` and `drt tunnel --help` name the config block as
-    `commands.p2p`.** They said "the `p2p` block", which is the key 0.8.0
-    deprecates at the top level.

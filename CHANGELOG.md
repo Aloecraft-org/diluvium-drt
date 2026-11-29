@@ -12,7 +12,7 @@ rather than encoding it: each entry names the dv ABI it speaks and
 the diluvium revision it embeds, the same facts `BUILDINFO.txt`
 carries in the release. See `doc/Release.md`.
 
-## [0.8.0] - unreleased
+## [0.8.0] - 2026-11-29
 
 `v0.8.0` &middot; dv ABI 2 &middot; diluvium `da9bbdf77a48` (v0.17.4)
 
@@ -30,6 +30,12 @@ Underneath it the embedded core moves from 0.15.1 to
 `buildinfo` reading the core's features off the core. The plan is
 `doc/Plan-0.8.0.md`; the wires are `doc/BrowserAccess.md`,
 `doc/P2P.md` and `doc/DRT-Signalling.md`.
+
+### Install
+
+```sh
+curl -fsSL https://software.aloecraft.org/releases/diluvium-drt/v0.8.0/install.sh | sh
+```
 
 ### Connectors
 
@@ -945,6 +951,25 @@ Underneath it the embedded core moves from 0.15.1 to
   `drt p2p drt://match.example/v1/mypc -p 13389 -- xfreerdp /v:localhost:13389`.
   The command needs a bound `-p <local>`, belongs with a call only,
   and is a command-line argument, not a key of the `p2p` block.
+- **The `ssmtp` scope takes `reply_to`, where answers go** (issue #29).
+  A deployment that sends from a `no-reply@` nobody reads lost every
+  answer, and the only way to get them was to put a read address in
+  `from`. `reply_to`, beside `from`, is written as the `Reply-To:`
+  header; the envelope sender stays `from`. It is the operator's and
+  never the program's, for `from`'s reason: a program that could set it
+  would send as the deployment with the answers diverted anywhere. An
+  address with no `@domain`, or one carrying a line ending, is refused
+  at startup.
+- **An `xmpp` connector: a program chats as one account the deployment
+  names.** `host:xmpp/connect` logs in (STARTTLS by default, direct TLS,
+  or plain text to loopback only; SCRAM-SHA-256, SCRAM-SHA-1 or PLAIN)
+  and answers a handle; `send`, `presence`, `recv` and `close` take it.
+  The scope holds the JID, the password (a `Secret`, resolved once) and
+  `allow`, whom a program may write to; the program holds neither the
+  account nor the password. Sessions are node-owned with `vital` and
+  `wake`, as `ws`'s are, and answer the server's pings while their owner
+  is parked. `full` only. Not built: reconnect, roster, joining a
+  multi-user chat room, SRV lookup. Example `38-chat-over-xmpp`.
 
 ### Changed
 
@@ -1021,6 +1046,15 @@ Underneath it the embedded core moves from 0.15.1 to
   changes off wasm.
 - `drt tunnel --park`'s stderr line is `parked at <base>` and no
   longer names what it delivers to; `doc/Relay.md` follows.
+- **A pull request records its change in `changelog.d/`, not in
+  `CHANGELOG.yaml`.** Each PR adds one `changelog.d/<name>.yaml` of
+  section keys and bullets. `render md --newest`, which a dev build's
+  notes use, includes them; `fold` moves them into the newest entry in
+  the release-prep commit, and `release-check --publish` refuses while
+  any are left. Two open PRs no longer conflict in `changelog.json`.
+- **`ssmtp/send` refuses a call that names `reply_to`.** It was ignored
+  without a word, so a program that asked for one sent mail whose
+  answers went nowhere. The refusal says the scope is where it is set.
 
 ### Deprecated
 
@@ -1091,6 +1125,37 @@ Underneath it the embedded core moves from 0.15.1 to
   `.local` address, or does not read as a candidate; the size and
   count limits still apply to the record as received. The vectors
   gain two records with such lines, and their expected answers.
+- **`drt p2p --help` and `drt tunnel --help` name the config block as
+  `commands.p2p`.** They said "the `p2p` block", which is the key 0.8.0
+  deprecates at the top level.
+- **`drt netcheck --probe-at` refuses a vantage this run already
+  contacted, for v6 too.** The guard compared text, so a v6 address,
+  which a view writes as `[addr]:443`, never matched, and the check
+  that keeps a probe from reporting a false `connected` was off for
+  v6. The same prefix test refused `10.0.0.1` when `10.0.0.12` had
+  been contacted. It now compares parsed addresses.
+- **A crypto call naming a key cannot take the process down.** An error
+  that quoted a caller's key or label name cut it at 64 bytes, and a
+  name with a multi-byte character across that cut made the host
+  panic, ending every node under `drt start`. The quote is cut on a
+  character boundary.
+- **The `ldap` connector skips search result references.** A directory
+  that answered one (a referral object under the base; Active Directory
+  on a subtree search from a domain's root) made `bind`, `groups` and
+  `search` panic the host. References are skipped, and still not
+  followed.
+- **`drt p2p --fallback` is taken only when no direct path exists.** It
+  was taken on any failure of the direct attempt, so a `--fingerprint`
+  that differed, or a signalling server's refusal, sent the call through
+  the fallback, which cannot check a fingerprint. Such a call now fails
+  with the refusal.
+- **A relay never reads a caller's destination as a file.** `drt p2p
+  <record file> --relay <peer>` sends the record the file holds, where
+  it sent the path for the relay to look up on its own disk; a relay
+  reads the destination as an address or a record only.
+- **A backing or a plugin named `aloecrypt` is refused**, as one named
+  for any other builtin family is; it was accepted and then lost to the
+  builtin.
 
 ### Known issues
 
