@@ -1135,11 +1135,12 @@ pub fn wire_connectors_with(config: &RootConfig, supplied: &Supplied) -> Result<
 /// handed-in transport; `a_supplied_backing_may_not_shadow_a_builtin`
 /// checks the two agree.
 fn carries_builtin(family: &str) -> bool {
-    let carried: [(&str, bool); 14] = [
+    let carried: [(&str, bool); 15] = [
         ("time", cfg!(feature = "connector-time")),
         ("fs", cfg!(feature = "connector-fs")),
         ("sql", cfg!(feature = "connector-sql")),
         ("crypto", cfg!(feature = "connector-crypto")),
+        ("aloecrypt", cfg!(feature = "connector-aloecrypt")),
         ("data", cfg!(feature = "connector-data")),
         ("ssh", cfg!(feature = "connector-ssh")),
         ("rest", cfg!(feature = "connector-rest")),
@@ -1164,8 +1165,22 @@ fn carries_builtin(family: &str) -> bool {
 /// quiet kind of wrong.
 #[cfg(feature = "plugins")]
 const BUILTIN_FAMILIES: &[&str] = &[
-    "time", "fs", "sql", "crypto", "data", "ssh", "rest", "ssmtp", "ldap", "xmpp", "exec",
-    "socket", "ws", "net", "kv",
+    "time",
+    "fs",
+    "sql",
+    "crypto",
+    "aloecrypt",
+    "data",
+    "ssh",
+    "rest",
+    "ssmtp",
+    "ldap",
+    "xmpp",
+    "exec",
+    "socket",
+    "ws",
+    "net",
+    "kv",
 ];
 
 /// Every plugin family's name, judged before anything is wired.
