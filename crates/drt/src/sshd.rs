@@ -377,7 +377,7 @@ fn run<I: Input>(
     grants: Vec<Grant>,
     config: &RootConfig,
 ) -> Result<(), String> {
-    let dispatcher = Dispatcher::new(crate::cli::wire_connectors(config)?);
+    let dispatcher = Dispatcher::new(crate::connectors::wire_connectors(config)?);
     let may_order = crate::control::may_order(&grants);
     let mut repl = Repl::served(Arc::new(dispatcher), grants, config.root.budget)?;
     repl.allow_orders(may_order);

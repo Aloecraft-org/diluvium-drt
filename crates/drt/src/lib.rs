@@ -10,6 +10,9 @@ pub mod bridge;
 /// The command surface, parsed and assembled once for every host.
 pub mod cli;
 pub mod config;
+/// The builtin connector families as one table, and the wiring of a root
+/// config against it: what every verb and every host gets its registry from.
+pub mod connectors;
 /// Start-time consent: print the ceiling, honour `-y` and
 /// `--accept-changes`, write the entry, refuse by name when there is nobody
 /// to ask. `drt_config::consent` is the format; this is the gate.

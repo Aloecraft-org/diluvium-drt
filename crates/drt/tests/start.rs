@@ -597,7 +597,7 @@ mod parking {
                     "budget": {{"instructions": 50000000}}"#
             ),
         );
-        let registry = drt::cli::wire_connectors(&cfg).unwrap();
+        let registry = drt::connectors::wire_connectors(&cfg).unwrap();
         let bound = drt::listen::bind(&[]).unwrap();
 
         // The observer runs once per drive-loop pass on the drive thread:

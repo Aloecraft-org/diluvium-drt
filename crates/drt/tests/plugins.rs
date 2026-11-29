@@ -40,7 +40,7 @@ fn manifest_file(dir: &tempfile::TempDir, name: &str, body: &str) -> String {
 }
 
 fn wire(config: &RootConfig) -> Result<(), String> {
-    drt::cli::wire_connectors(config).map(|_| ())
+    drt::connectors::wire_connectors(config).map(|_| ())
 }
 
 /// The ordinary case: a manifest this host can serve is wired, and
@@ -181,7 +181,8 @@ fn the_capability_menu_names_the_plugin_behind_a_family() {
         "greeter.plugin.json",
         &format!(r#"{{"family":"greet","transport":"spawn","scope":"root","exec":"{exec}"}}"#),
     );
-    let registry = drt::cli::wire_connectors(&config_with("greet", &file)).expect("a wired plugin");
+    let registry =
+        drt::connectors::wire_connectors(&config_with("greet", &file)).expect("a wired plugin");
     let dispatcher = drt_connector::Dispatcher::new(registry);
 
     let raw = drt_hostcall::to_bytes(&drt_hostcall::Request {

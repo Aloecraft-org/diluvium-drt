@@ -155,7 +155,7 @@ pub fn backings(object: &JsValue) -> Result<Backings, String> {
 
 /// One command's connectors, from the makers: what a `DrtSwarm`, which
 /// is one deployment for its whole life, is built with.
-pub fn supplied(makers: &BTreeMap<String, Backing>) -> drt::cli::Supplied {
+pub fn supplied(makers: &BTreeMap<String, Backing>) -> drt::connectors::Supplied {
     makers
         .iter()
         .map(|(family, make)| (family.clone(), make()))

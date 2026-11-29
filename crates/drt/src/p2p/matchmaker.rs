@@ -156,7 +156,7 @@ pub fn run(role: &MatchRole, config: &RootConfig) -> Result<(), String> {
             role.host.accept()[0]
         );
     }
-    let dispatcher = Dispatcher::new(crate::cli::wire_connectors(&config)?);
+    let dispatcher = Dispatcher::new(crate::connectors::wire_connectors(&config)?);
     match &role.topics {
         Some(path) => {
             let mut watch = TopicsWatch {
