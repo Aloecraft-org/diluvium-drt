@@ -5,7 +5,8 @@
 //! ## surface block
 //!
 //! - Entry points: the `#[test]`s below.
-//! - Configurable: [`WAIT`], how long any one step may take.
+//! - Configurable: [`WAIT`], how long any one step may take;
+//!   [`SPAWN_TRIES`], how many ports a server is started on.
 //! - Fan-out: [`Server`] is the signalling server with kv on, a `drt p2p
 //!   --match <port> --kv <dir>` subprocess, restartable on the same
 //!   directory; [`Server::send`] is one request and its whole reply;
@@ -20,6 +21,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(20);
+/// How many ports a server is started on before the test gives up.
+const SPAWN_TRIES: usize = 5;
 
 fn drt(home: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_drt"));
@@ -109,7 +112,22 @@ impl Server {
         s
     }
 
+    /// Start the process. `free_port` lets its port go before the server
+    /// binds it, so a test running beside this one can take it first: the
+    /// server then exits without a word, and this tries another port.
     fn spawn(&mut self) {
+        for _ in 0..SPAWN_TRIES {
+            if self.spawn_once() {
+                return;
+            }
+            self.port = free_port();
+        }
+        panic!("the server says what it serves");
+    }
+
+    /// One start on `self.port`: false when the process ended before its
+    /// first line, which is what a port already taken looks like.
+    fn spawn_once(&mut self) -> bool {
         let mut cmd = drt(self.dir.path());
         cmd.arg("p2p").arg("--match").arg(self.port.to_string());
         if let Some(kv) = &self.kv {
@@ -125,7 +143,11 @@ impl Server {
             .spawn()
             .unwrap();
         let mut out = BufReader::new(child.stdout.take().unwrap()).lines();
-        let line = out.next().expect("the server says what it serves").unwrap();
+        let Some(line) = out.next() else {
+            let _ = child.wait();
+            return false;
+        };
+        let line = line.unwrap();
         assert!(line.contains("admission is by token"), "{line}");
         if self.kv.is_some() {
             let line = out.next().expect("the server says it keeps kv").unwrap();
@@ -135,6 +157,7 @@ impl Server {
         let stderr = child.stderr.take().unwrap();
         std::thread::spawn(move || for _ in BufReader::new(stderr).lines() {});
         self.child = Some(child);
+        true
     }
 
     /// Stop the process and start another on the same directory.
