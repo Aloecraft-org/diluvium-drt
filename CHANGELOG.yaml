@@ -1156,14 +1156,8 @@ releases:
         call (`drt tunnel wss://…`, `--local`) or a park (`--park … --to`)
         prints the `drt p2p` form of what it was given on stderr and runs
         as that. `drt tunnel --listen`, the WebSocket to TCP bridge, is not
-        a peer: it still runs, warns, and moves to the `relay` block.
-      - |
-        **The `tunnel` config block is read as `p2p` for one release**,
-        each key warned about with its replacement: `claim` is `relay` (or
-        `peer`, without the `rtc:`), `bind` is `ports` (the port only, on
-        127.0.0.1), `to` is `forward`, `park` stays `park`. A
-        `tunnel.listen` key is refused by `drt p2p`. Examples 11, 14 and 19
-        are spelled with the verb and the block.
+        a peer: it still runs, warns, and is the `bridge` block under `drt
+        start` now.
       - |
         **`--header 'Name: value'` on the tunnel verbs is `--H name=value`
         on `drt p2p`**, with `auth=<token>` for a bearer token.
@@ -1189,17 +1183,18 @@ releases:
       | `drt tunnel wss://… --local 127.0.0.1:2222` | `drt p2p --relay wss://… -p 2222` (127.0.0.1 only) |
       | `drt tunnel --park wss://…/park/x?k=… --to 127.0.0.1:22` | `drt p2p --park wss://…/park/x?k=… --forward ssh://127.0.0.1:22` |
       | `--header 'Authorization: Bearer T'` | `--H auth=T` |
-      | `drt tunnel --listen 0.0.0.0:8443 --to …` | unchanged, warns; the `relay` block's in a release |
+      | `drt tunnel --listen 0.0.0.0:8443 --to …` | unchanged, warns; the `bridge` block under `drt start` |
 
-      In a config, `tunnel` becomes `p2p`: `claim` is `relay`, `bind` is
+      In a config, `tunnel` becomes `commands.p2p`: `claim` is `relay`, `bind` is
       `ports`, `to` is `forward`, `park` is unchanged; a `tunnel` block is
       still read with one warning per key, and `tunnel.listen` is refused
       by `drt p2p`.
 
       **`drt buildinfo` says more.** `features` is
       `regex,json,msgpack,snapshot`, plus `numeric` in `full` and `web`,
-      where it was `regex`; `verbs` gains `p2p` and `ssh`; `connectors`
-      gains `ws` in `full`. A package whose `requires.features` named
+      where it was `regex`; `verbs` gains `kv`, `ldap`, `p2p` and `ssh`;
+      `connectors` gains `aloecrypt` in every profile, and `ldap`, `xmpp`,
+      `ws`, `net` and `kv` in `full`. A package whose `requires.features` named
       `regex` is still admitted. Anything that compares `buildinfo` output
       needs the new lines.
 
