@@ -12,6 +12,28 @@ rather than encoding it: each entry names the dv ABI it speaks and
 the diluvium revision it embeds, the same facts `BUILDINFO.txt`
 carries in the release. See `doc/Release.md`.
 
+## [0.8.1] - unreleased
+
+`v0.8.1` &middot; dv ABI 2 &middot; diluvium `da9bbdf77a48` (v0.17.4)
+
+**Unreleased.** The follow-up to 0.8.0; the changes merged so far
+are listed below.
+
+### Connectors
+
+- `full`: `time`, `fs`, `crypto`, `aloecrypt`, `sql`, `ssh`, `rest`, `ssmtp`, `ldap`, `xmpp`, `exec`, `data`, `socket`, `ws`, `net`, `kv`, `listen`
+- `slim`: `time`, `fs`, `crypto`, `aloecrypt`, `listen`
+- `wasi`: `time`, `fs`, `crypto`, `aloecrypt`, `sql`, `listen`
+- `web`: `time`, `fs`, `crypto`, `aloecrypt`
+
+### Core features
+
+- `full`: `regex`, `json`, `msgpack`, `snapshot`, `numeric`
+- `slim`: `regex`, `json`, `msgpack`, `snapshot`
+- `wasi`: `regex`, `json`, `msgpack`, `snapshot`
+- `web`: `regex`, `json`, `msgpack`, `snapshot`, `numeric`
+
+
 ## [0.8.0] - 2026-11-29
 
 `v0.8.0` &middot; dv ABI 2 &middot; diluvium `da9bbdf77a48` (v0.17.4)
