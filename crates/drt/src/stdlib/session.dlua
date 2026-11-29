@@ -798,7 +798,7 @@ local function route(m)
   if not m.headers then
     -- The listener passes no headers, so there is no cookie to read.
     if not warned_headers then
-      print('session: the listener passes no request headers; give it the list in doc/Session.md')
+      print('session: the listener passes no request headers; give it the list in doc/doc_old/Session.md')
       warned_headers = true
     end
     return reply(m.conn, 500, 'this sign-in is misconfigured: its listener passes no headers', 'text/plain')

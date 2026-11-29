@@ -84,7 +84,7 @@ pub struct Args {
     #[arg(long, value_name = "PORT")]
     pub listen: Option<u16>,
     /// Be a signalling server on this TCP port: the reference server for
-    /// doc/DRT-Signalling.md. Names are claimed by the first answerer token
+    /// doc/doc_old/DRT-Signalling.md. Names are claimed by the first answerer token
     /// to poll them; a caller token is optional, so without one anyone may
     /// call a name. Admission is by token, not origin, so every reply
     /// carries access-control-allow-origin: *. Put a TLS terminator in
@@ -160,7 +160,7 @@ pub struct Args {
     #[arg(long, value_name = "FILE")]
     pub topics: Option<PathBuf>,
     /// With --match: also keep a key-value store, in a SQLite database in
-    /// this directory, at /v1/<topic>/kv/<key> (doc/DRT-Signalling.md §10).
+    /// this directory, at /v1/<topic>/kv/<key> (doc/doc_old/DRT-Signalling.md §10).
     /// With --topics a request takes a token of its topic with read or
     /// write; without, whoever reaches the port may read and write.
     #[arg(long, value_name = "DIR")]
@@ -676,7 +676,7 @@ pub fn resolve_with(
                 ("forward_ports", from(&forward_ports)),
             ] {
                 if let Some(from) = present {
-                    return Err(format!("{} is refused with --match: a signalling server carries no session bytes (doc/P2P.md §10)", spelled(key, from)));
+                    return Err(format!("{} is refused with --match: a signalling server carries no session bytes (doc/doc_old/P2P.md §10)", spelled(key, from)));
                 }
             }
             let host = match host {

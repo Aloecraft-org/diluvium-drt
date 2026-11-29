@@ -92,7 +92,7 @@ Both numbers are in the config, so `check` says which peer, which network,
 and the `ip route add` that fixes it. It is a **warning and exit 0**, not a
 refusal: the config is correct and works the moment the route exists, and a
 non-zero exit would fail a deploy over a note. Route management is not DRT's
-(`doc/WireGuard.md` §4).
+(`doc/doc_old/WireGuard.md` §4).
 
 **A block with no peers is a config, not an oversight.**
 `rendezvous.json` names none, because a device that can only talk to
@@ -113,5 +113,5 @@ exactly.
 over IPv6, so an interface left at the ethernet default fragments every
 full-size packet.
 
-`doc/WireGuard.md` is the long version, including what is and is not proven
+`doc/doc_old/WireGuard.md` is the long version, including what is and is not proven
 about hole punching.

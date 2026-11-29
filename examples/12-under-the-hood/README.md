@@ -53,4 +53,4 @@ a hand-rolled one cannot collide with.
 So write the short one. Read this one because it generalises: a call the
 library has no wrapper for is `host.call("fs/list", {path = "."})` — these ten
 lines, with the ceremony back inside the library where it belongs.
-`doc/Hostcall.md` is the encoding in full.
+`doc/doc_old/Hostcall.md` is the encoding in full.

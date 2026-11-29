@@ -41,7 +41,7 @@ exit 1
 front of an sshd you can already reach, `--park`/`--to` on one you cannot.
 Given none of them, `drt tunnel` names all three rather than guessing.
 
-**`drt tunnel` is `drt p2p` now** (`doc/P2P.md`). The verb stays as an alias
+**`drt tunnel` is `drt p2p` now** (`doc/doc_old/P2P.md`). The verb stays as an alias
 for one release and prints the `drt p2p` form of what it was given: the
 device half is `drt p2p --park wss://… --forward ssh://127.0.0.1:22`, and
 the caller's `ssh -o ProxyCommand="drt p2p --relay wss://…/s/xps?k=…"`. The
