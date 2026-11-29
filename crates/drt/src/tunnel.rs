@@ -61,6 +61,7 @@
 //!
 //! - Entry points: [`Verb`] and [`verb`], `drt tunnel`'s flags and the
 //!   function that runs them, a row of `verbs::VERBS`;
+//!   [`service`], the block as a row of `services::SERVICES`;
 //!   [`resolve`], the file's `tunnel` block and the flags
 //!   merged into one [`Mode`]; [`run`], that mode carried out; and the
 //!   four modes themselves, [`stdio_to_ws`], [`local_to_ws`],
@@ -848,6 +849,25 @@ impl TunnelBridge {
         });
         Ok(TunnelBridge { _runtime: runtime })
     }
+}
+
+// depth: the `tunnel` block under `drt start`
+
+// It only carries: no counters to report and no questions to ask, so both
+// of the trait's defaults are the whole of its part in a pass. It is held
+// for the deployment's life because dropping it stops the tunnel.
+impl crate::services::Service for TunnelBridge {}
+
+/// The `tunnel` block under `drt start`, if the config names one.
+pub fn service(
+    config: &drt_config::RootConfig,
+) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+    let Some(cfg) = &config.tunnel else {
+        return Ok(None);
+    };
+    let bridge = TunnelBridge::start(cfg)?;
+    eprintln!("drt start: tunnel serving the `tunnel` block");
+    Ok(Some(Box::new(bridge)))
 }
 
 // depth: the `drt tunnel` verb

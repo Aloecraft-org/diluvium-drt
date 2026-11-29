@@ -25,7 +25,8 @@
 //!
 //! ## surface block
 //!
-//! - Entry points: [`block_target`], the block's `to` as a [`Target`];
+//! - Entry points: [`service`], the block as a row of `services::SERVICES`;
+//!   [`block_target`], the block's `to` as a [`Target`];
 //!   [`WsBridge::start`], the block bound and served; [`WsBridge::report`],
 //!   its events onto the root's queue, once per pass of `drt start`'s
 //!   loop; [`serve`], the accept loop over a listener the caller bound;
@@ -417,6 +418,29 @@ where
     }
     let _ = write_half.shutdown().await;
     (sent, received)
+}
+
+// depth: the `bridge` block under `drt start`
+
+impl crate::services::Service for WsBridge {
+    // Per connection, as they happen: a `closed` carries the byte counts,
+    // and a meter has no later report to recover them from.
+    fn report(&mut self, push: &mut dyn FnMut(&str, &[u8]) -> bool) {
+        WsBridge::report(self, push);
+    }
+}
+
+/// The `bridge` block under `drt start`, if the config names one.
+pub fn service(
+    config: &drt_config::RootConfig,
+) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+    let Some(cfg) = &config.bridge else {
+        return Ok(None);
+    };
+    let target = block_target(cfg, config)?;
+    let bridge = WsBridge::start(cfg, target)?;
+    eprintln!("drt bridge: ws on {} bridging to {}", bridge.addr(), cfg.to);
+    Ok(Some(Box::new(bridge)))
 }
 
 #[cfg(test)]

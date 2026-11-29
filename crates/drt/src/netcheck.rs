@@ -8,7 +8,9 @@
 //! taken.
 //!
 //! The verb itself is [`Verb`] and [`verb`], a row of `verbs::VERBS`: the
-//! flags, and the function that gathers, decides and prints.
+//! flags, and the function that gathers, decides and prints. The
+//! `netcheck` block under `drt start` is [`service`], a row of
+//! `services::SERVICES`.
 //!
 //! ## The split, and why it is the whole file
 //!
@@ -1660,6 +1662,30 @@ mod block {
             serde_json::from_str(&render_json(&m, verdict, why)).unwrap();
         assert_eq!(drt_config::canon::from_msgpack(&value).unwrap(), printed);
     }
+}
+
+// depth: the `netcheck` block under `drt start`
+
+#[cfg(feature = "netcheck")]
+impl crate::services::Service for NetcheckBridge {
+    // A dropped verdict is superseded by the next measurement, which is why
+    // this drops rather than holds -- see `NetcheckBridge::report`.
+    fn report(&mut self, push: &mut dyn FnMut(&str, &[u8]) -> bool) {
+        NetcheckBridge::report(self, push);
+    }
+}
+
+/// The `netcheck` block under `drt start`, if the config names one.
+#[cfg(feature = "netcheck")]
+pub fn service(
+    config: &drt_config::RootConfig,
+) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+    let Some(cfg) = &config.netcheck else {
+        return Ok(None);
+    };
+    let bridge = NetcheckBridge::start(cfg)?;
+    eprintln!("drt start: netcheck measuring, verdict on `{}`", cfg.queue);
+    Ok(Some(Box::new(bridge)))
 }
 
 // depth: the `drt netcheck` verb

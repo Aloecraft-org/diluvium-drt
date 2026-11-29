@@ -60,6 +60,8 @@ pub mod repl;
 pub mod roots;
 pub mod run;
 pub mod runtime;
+/// The config blocks `drt start` runs beside the program, as one table.
+pub mod services;
 pub mod start;
 /// Programs this binary carries, reached as `stdlib:<name>`. They run with no
 /// root, no cache and no dollup, which is the whole reason they exist.

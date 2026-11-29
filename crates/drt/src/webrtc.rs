@@ -17,7 +17,8 @@
 //! ## surface block
 //!
 //! - Entry points: [`WebrtcBridge::start`], [`WebrtcBridge::collect`],
-//!   [`WebrtcBridge::report`].
+//!   [`WebrtcBridge::report`]; [`service`], the block as a row of
+//!   `services::SERVICES`.
 //! - Configurable: [`HELD_MAX`], [`MAX_PEER`]; everything else is the block's
 //!   (`drt_config::WebrtcConfig`).
 //! - Fan-out: [`command_from`] (the three commands: `open` answers a
@@ -311,6 +312,36 @@ fn encode(value: &rmpv::Value) -> Vec<u8> {
     let mut msg = Vec::new();
     rmpv::encode::write_value(&mut msg, value).expect("a webrtc report encodes");
     msg
+}
+
+// depth: the `webrtc` block under `drt start`
+
+impl crate::services::Service for WebrtcBridge {
+    // Orders first, as for WireGuard: a session opened this pass should be
+    // under way before the reports that follow are read.
+    fn collect(&mut self, pop: &mut dyn FnMut(&str) -> Option<Vec<u8>>) {
+        WebrtcBridge::collect(self, pop);
+    }
+
+    fn report(&mut self, push: &mut dyn FnMut(&str, &[u8]) -> bool) {
+        WebrtcBridge::report(self, push);
+    }
+}
+
+/// The `webrtc` block under `drt start`, if the config names one.
+pub fn service(
+    config: &drt_config::RootConfig,
+) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+    let Some(cfg) = &config.webrtc else {
+        return Ok(None);
+    };
+    let bridge = WebrtcBridge::start(cfg, config)?;
+    eprintln!(
+        "drt webrtc: serving on {}, record on `{}`",
+        bridge.local_addr(),
+        cfg.queue
+    );
+    Ok(Some(Box::new(bridge)))
 }
 
 #[cfg(test)]

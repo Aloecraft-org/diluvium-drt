@@ -71,6 +71,7 @@
 //!
 //! - Entry points: [`Verb`] and [`verb`], `drt wg` and its three actions
 //!   ([`WgAction`]), a row of `verbs::VERBS`;
+//!   [`service`], the block as a row of `services::SERVICES`;
 //!   [`WireguardBridge`] (`drt start`), [`bind`] and [`bind_userspace`]
 //!   (one per `mode`), [`WireguardBridge::start`],
 //!   [`WireguardBridge::report`] and [`WireguardBridge::collect`]
@@ -2564,6 +2565,38 @@ fn encode(value: &rmpv::Value) -> Vec<u8> {
     let mut out = Vec::new();
     rmpv::encode::write_value(&mut out, value).expect("a wireguard report encodes");
     out
+}
+
+// depth: the `wireguard` block under `drt start`
+
+impl crate::services::Service for WireguardBridge {
+    // Orders first, then reports: an endpoint the program set this pass
+    // should be applied before the snapshot that will be read as evidence
+    // it was.
+    fn collect(&mut self, pop: &mut dyn FnMut(&str) -> Option<Vec<u8>>) {
+        WireguardBridge::collect(self, pop);
+    }
+
+    fn report(&mut self, push: &mut dyn FnMut(&str, &[u8]) -> bool) {
+        WireguardBridge::report(self, push);
+    }
+}
+
+/// The `wireguard` block under `drt start`, if the config names one.
+pub fn service(
+    config: &drt_config::RootConfig,
+) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+    let Some(cfg) = &config.wireguard else {
+        return Ok(None);
+    };
+    let bridge = WireguardBridge::start(cfg)?;
+    eprintln!(
+        "drt wg: {} up on port {}, public key {}",
+        bridge.interface(),
+        bridge.listen_port(),
+        bridge.public_key()
+    );
+    Ok(Some(Box::new(bridge)))
 }
 
 // depth: the `drt wg` verb, three things that are not serving
