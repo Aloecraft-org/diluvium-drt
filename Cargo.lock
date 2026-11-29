@@ -1323,7 +1323,7 @@ dependencies = [
 
 [[package]]
 name = "drt"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "base64",
@@ -1387,7 +1387,7 @@ dependencies = [
 
 [[package]]
 name = "drt-bench"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "clap",
  "drt-caps",
@@ -1401,7 +1401,7 @@ dependencies = [
 
 [[package]]
 name = "drt-caps"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "rmpv",
  "schemars",
@@ -1411,7 +1411,7 @@ dependencies = [
 
 [[package]]
 name = "drt-config"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "base64",
  "drt-caps",
@@ -1427,7 +1427,7 @@ dependencies = [
 
 [[package]]
 name = "drt-connector"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "drt-caps",
@@ -1441,7 +1441,7 @@ dependencies = [
 
 [[package]]
 name = "drt-connector-aloecrypt"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "aloecrypt_core",
  "async-trait",
@@ -1458,7 +1458,7 @@ dependencies = [
 
 [[package]]
 name = "drt-connector-crypto"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "base64",
@@ -1481,7 +1481,7 @@ dependencies = [
 
 [[package]]
 name = "drt-connector-data"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1500,7 +1500,7 @@ dependencies = [
 
 [[package]]
 name = "drt-connector-exec"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "drt-caps",
@@ -1515,7 +1515,7 @@ dependencies = [
 
 [[package]]
 name = "drt-connector-fs"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "drt-caps",
@@ -1530,7 +1530,7 @@ dependencies = [
 
 [[package]]
 name = "drt-connector-kv"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "drt-caps",
@@ -1544,7 +1544,7 @@ dependencies = [
 
 [[package]]
 name = "drt-connector-ldap"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "drt-caps",
@@ -1566,7 +1566,7 @@ dependencies = [
 
 [[package]]
 name = "drt-connector-net"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "drt-caps",
@@ -1578,7 +1578,7 @@ dependencies = [
 
 [[package]]
 name = "drt-connector-rest"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "drt-caps",
@@ -1594,7 +1594,7 @@ dependencies = [
 
 [[package]]
 name = "drt-connector-socket"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "drt-caps",
@@ -1606,7 +1606,7 @@ dependencies = [
 
 [[package]]
 name = "drt-connector-sql"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "drt-caps",
@@ -1621,7 +1621,7 @@ dependencies = [
 
 [[package]]
 name = "drt-connector-ssh"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "drt-caps",
@@ -1642,7 +1642,7 @@ dependencies = [
 
 [[package]]
 name = "drt-connector-ssmtp"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "base64",
@@ -1659,7 +1659,7 @@ dependencies = [
 
 [[package]]
 name = "drt-connector-time"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "drt-caps",
@@ -1672,7 +1672,7 @@ dependencies = [
 
 [[package]]
 name = "drt-connector-ws"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "drt-caps",
@@ -1689,7 +1689,7 @@ dependencies = [
 
 [[package]]
 name = "drt-connector-xmpp"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "base64",
@@ -1713,7 +1713,7 @@ dependencies = [
 
 [[package]]
 name = "drt-hostcall"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "rmp-serde",
  "rmpv",
@@ -1722,7 +1722,7 @@ dependencies = [
 
 [[package]]
 name = "drt-platform"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "aloelite-core",
  "getrandom 0.3.4",
@@ -1736,7 +1736,7 @@ dependencies = [
 
 [[package]]
 name = "drt-plugin"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "drt-caps",
@@ -1753,7 +1753,7 @@ dependencies = [
 
 [[package]]
 name = "drt-rtc"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "base64",
  "ego_transport",
@@ -1766,7 +1766,7 @@ dependencies = [
 
 [[package]]
 name = "drt-ssh-web"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "console_error_panic_hook",
  "getrandom 0.2.17",
@@ -1781,7 +1781,7 @@ dependencies = [
 
 [[package]]
 name = "drt-sshd"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "rand 0.10.2",
  "russh",
@@ -1790,7 +1790,7 @@ dependencies = [
 
 [[package]]
 name = "drt-swarm"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "diluvium",
@@ -1807,7 +1807,7 @@ dependencies = [
 
 [[package]]
 name = "drt-web"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "clap",
