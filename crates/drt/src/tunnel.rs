@@ -59,7 +59,9 @@
 //!
 //! ## surface block
 //!
-//! - Entry points: [`resolve`], the file's `tunnel` block and the flags
+//! - Entry points: [`Verb`] and [`verb`], `drt tunnel`'s flags and the
+//!   function that runs them, a row of `verbs::VERBS`;
+//!   [`resolve`], the file's `tunnel` block and the flags
 //!   merged into one [`Mode`]; [`run`], that mode carried out; and the
 //!   four modes themselves, [`stdio_to_ws`], [`local_to_ws`],
 //!   [`ws_to_tcp`] and [`park`], which `run` dispatches to and a test
@@ -845,6 +847,160 @@ impl TunnelBridge {
             std::mem::forget(rt);
         });
         Ok(TunnelBridge { _runtime: runtime })
+    }
+}
+
+// depth: the `drt tunnel` verb
+
+/// Alias of `drt p2p` for one release: a call or a park prints the
+/// `drt p2p` form of what it was given and runs as that. SSH over WSS,
+/// as a dumb pipe. With a URL: bridge this process's stdio to it, the
+/// OpenSSH ProxyCommand contract, so
+/// `ssh -o ProxyCommand="drt tunnel wss://gate/fp" user@fp` (and rsync,
+/// sftp, -L/-R through it) works like normal SSH over the WebSocket
+/// carrier. With a URL and --local: serve a local port instead, one
+/// fresh leg per accepted connection. With --listen/--to: accept
+/// WebSocket connections and bridge each to a TCP target, in front of
+/// any sshd; this runs as `drt p2p --listen-ws <port> --host <ip>
+/// --forward <to>`. With --park/--to: the device side of the relay.
+/// With `rtc:` in place of the URL: `drt p2p <peer> -p :<to>`.
+///
+/// Every flag is also a key of the `tunnel` block in --config, read as
+/// the `commands.p2p` block for one release with a warning per key.
+#[derive(clap::Args, Clone)]
+pub struct Verb {
+    /// The wss:// or ws:// URL to bridge stdio to, or `rtc:` and a
+    /// record, a file holding one, or an http(s):// signaling endpoint.
+    pub url: Option<String>,
+    /// With a URL: bind this local address instead of using stdio,
+    /// and give each accepted connection its own fresh leg to the URL
+    /// -- one claim per connection, nothing multiplexed over one.
+    /// `ssh/exec` scoped to this address, `rest` dialing it, or a
+    /// desktop client with no ProxyCommand support, reach a parked
+    /// device this way. A claim the relay refuses closes the local
+    /// connection at once rather than leaving it half-open.
+    ///
+    /// What each flag requires and conflicts with is judged with the
+    /// file's keys in `tunnel::resolve`, not here: a `requires` on
+    /// the flag alone would refuse `--local` beside a `claim` the
+    /// file supplies.
+    #[arg(long, value_name = "HOST:PORT")]
+    pub local: Option<String>,
+    /// Serve the other half: accept WebSockets here, on any path,
+    /// answering websockify's `binary` subprotocol when offered…
+    #[arg(long)]
+    pub listen: Option<String>,
+    /// …and bridge each connection to this host:port (used by both
+    /// --listen and --park).
+    #[arg(long)]
+    pub to: Option<String>,
+    /// The device side of the rendezvous relay: hold a parked leg at
+    /// this /park URL; when a caller claims it, dial --to lazily and
+    /// splice, re-parking a fresh leg immediately. Reconnects forever.
+    #[arg(long)]
+    pub park: Option<String>,
+    /// Trust this PEM certificate in addition to the public roots --
+    /// an internal CA in front of the gate, typically. Repeatable.
+    /// Added, never substituted: the public roots stay trusted, for
+    /// the same reason `connectors.rest`'s `extra_roots` says so.
+    #[arg(long = "extra-root", value_name = "PEM")]
+    pub extra_root: Vec<std::path::PathBuf>,
+    /// Send this header on the handshake of every leg this tunnel
+    /// dials, `Name: value` -- a credential the relay reads instead of
+    /// the URL's `?k=`, typically `Authorization: Bearer …`, so the URL
+    /// carries no secret. Repeatable. The block's `headers` map in
+    /// --config is the same thing in a 0600 file, which is where a
+    /// credential belongs; a flag naming a header the file also names
+    /// replaces it.
+    #[arg(long = "header", value_name = "NAME: VALUE")]
+    pub header: Vec<String>,
+}
+
+/// Run `drt tunnel`: the flags over the config's `tunnel` block.
+pub fn verb(args: &Verb, config: &drt_config::RootConfig) -> std::process::ExitCode {
+    use std::process::ExitCode;
+    let Verb {
+        url,
+        local,
+        listen,
+        to,
+        park,
+        extra_root,
+        header,
+    } = args.clone();
+    // The file's block and the flags, judged together and before
+    // anything is bound: which mode this is, and which keys
+    // disagree, by name.
+    let resolved = match crate::tunnel::resolve(
+        config.tunnel.as_ref(),
+        &crate::tunnel::Flags {
+            url,
+            local,
+            listen,
+            to,
+            park,
+            extra_root,
+            header,
+        },
+    ) {
+        Ok(resolved) => resolved,
+        Err(e) => {
+            eprintln!("drt tunnel: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    // Read and parse before anything is dialed, so a wrong path is
+    // a refusal by name rather than a TLS error on the first
+    // connection -- named as the flag or the config key, whichever
+    // the operator wrote.
+    let roots =
+        match crate::roots::load_roots_named(resolved.extra_roots_key, &resolved.extra_roots) {
+            Ok(roots) => roots,
+            Err(e) => {
+                eprintln!("drt tunnel: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+    // `drt tunnel` is `drt p2p` now (doc/P2P.md §9): every mode
+    // prints its `drt p2p` form and runs as that, the WebSocket to
+    // TCP bridge as `--listen-ws`. A `--listen` on a name rather
+    // than ip:port has no such form and is served below.
+    #[cfg(feature = "p2p")]
+    if let Some((form, args)) = crate::p2p::from_tunnel(&resolved.mode, &resolved) {
+        eprintln!("drt tunnel: this is `{form}` now; `drt tunnel` goes away in a release");
+        return match crate::p2p::run(&args, config) {
+            Ok(status) => ExitCode::from(status),
+            Err(e) => {
+                eprintln!("drt p2p: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if matches!(resolved.mode, crate::tunnel::Mode::Listen { .. }) {
+        eprintln!(
+            "drt tunnel: the WebSocket to TCP bridge is `drt p2p --listen-ws` now, \
+                     or the `bridge` block under `drt start`; `drt tunnel --listen` goes away \
+                     in a release"
+        );
+    }
+    let runtime = tokio::runtime::Runtime::new().expect("a tokio runtime");
+    let outcome = runtime.block_on(crate::tunnel::run(resolved.mode, &roots, &resolved.headers));
+    // Leak the runtime rather than drop it. tokio 1.53.1 has a
+    // use-after-free in runtime teardown — `BlockingPool::shutdown`
+    // racing a worker's `park::Inner::unpark` into a freed Condvar
+    // (backtrace in doc/Release.md) — and every one of these verbs
+    // resolves a hostname through `lookup_host`, which is a
+    // `spawn_blocking`, so there is always a parked blocking worker
+    // to race. The process is exiting; the OS reclaims everything
+    // drop would have. Leaking costs nothing and removes the whole
+    // class from shipped code.
+    std::mem::forget(runtime);
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("drt tunnel: {e}");
+            ExitCode::FAILURE
+        }
     }
 }
 

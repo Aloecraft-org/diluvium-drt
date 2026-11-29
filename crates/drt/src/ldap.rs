@@ -13,7 +13,8 @@
 //!
 //! ## surface block
 //!
-//! - Entry points: [`Args`] and [`run`], the verb; [`connector`], the one
+//! - Entry points: [`Args`] and [`run`], the verb; [`Verb`] and [`verb`],
+//!   it as a row of `verbs::VERBS`; [`connector`], the one
 //!   wiring of a scope per process, which `connectors::BUILTINS` uses too.
 //! - Configurable values: none here; the scope is `connectors.ldap`.
 //! - Fan-out: [`Action`], `search`, `bind` and `groups`, one per connector
@@ -235,4 +236,31 @@ fn human(call: &str, answer: &rmpv::Value) -> String {
         out.push_str("# truncated: more entries matched than --limit\n");
     }
     out
+}
+
+// depth: the `drt ldap` verb
+
+/// The ldap connector's calls from this terminal: `search` a filter,
+/// or `bind` to check a user's password, against the directory the
+/// config's `connectors.ldap` names. The same connector and scope a
+/// program gets.
+#[derive(clap::Args)]
+pub struct Verb {
+    #[command(flatten)]
+    pub args: Args,
+}
+
+/// Run `drt ldap`: the config's ldap scope, and nothing else of it wired.
+/// An early verb, so the config is this function's to load: wiring it the
+/// usual way first would ask a `{"prompt": ..}` bind password twice.
+pub fn verb(verb: &Verb, config: Option<&std::path::Path>) -> std::process::ExitCode {
+    use std::process::ExitCode;
+    let outcome = crate::config::load(config).and_then(|config| run(&verb.args, &config));
+    match outcome {
+        Ok(status) => ExitCode::from(status),
+        Err(e) => {
+            eprintln!("drt ldap: {e}");
+            ExitCode::from(2)
+        }
+    }
 }

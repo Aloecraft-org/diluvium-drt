@@ -16,6 +16,9 @@
 //! (see `run.rs`). `start` is real: the deployment — root program plus its
 //! swarm — foreground, with park timeouts honoured on the host clock (see
 //! `start.rs`). `ps` is an honest stub until the control endpoint exists.
+//! The verbs a profile may leave out (`wg`, `ssh`, `ldap`, `p2p`, `kv`,
+//! `tunnel`, `netcheck`) are rows of `verbs::VERBS`, each declared and run
+//! in the module it is about, and reach [`Command`] as its `Verb` variant.
 //! `connectors.rs` is where a profile's feature gates meet the root
 //! config, once, for every subcommand; [`assemble_with`] is [`assemble`]
 //! with backings a host hands in ([`Supplied`]), which is how a page's
@@ -125,31 +128,6 @@ const PROFILE_FULL: &[&str] = &[
 /// pin, the pin is checked against `Cargo.lock` by `script/changelog.py
 /// check`, and this is checked against the changelog.
 const DILUVIUM_VERSION: &str = "0.17.4";
-
-/// What `drt wg` does. All three are diagnostics or key handling, and the
-/// serving that used to sit beside them is `drt start` now.
-#[cfg(feature = "wireguard")]
-#[derive(clap::Subcommand)]
-pub enum WgAction {
-    /// Print a fresh key pair: the private key on the first line, its
-    /// public key on the second. `wg genkey | wg pubkey` without
-    /// wireguard-tools, which is the point -- a block that needed those
-    /// installed to produce a key would not have removed the dependency.
-    Keygen,
-    /// Print the public key of a private key read from stdin -- `wg pubkey`,
-    /// and the half `keygen` cannot give you for a key you already have.
-    /// A key kept in a secret store has to be nameable to a peer without
-    /// being pasted into a terminal, and this is how.
-    Pubkey,
-    /// Read the `wireguard` block, say what is wrong with it, and stop.
-    ///
-    /// Creating the interface needs a privilege; being told the config is
-    /// wrong should not. This runs every check `drt wg` runs before it
-    /// touches the interface -- keys, addresses, CIDRs, ports -- and prints
-    /// the warnings a running device would print, so a config can be
-    /// written and checked anywhere and only deployed where it is allowed.
-    Check,
-}
 
 /// What `drt key` can do.
 #[derive(clap::Subcommand)]
@@ -335,230 +313,10 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// The WireGuard toolbox: make a key, read a public key off one, and
-    /// say what is wrong with a `wireguard` block. None of the three needs
-    /// a privilege, and none of them serves.
-    ///
-    /// Serving is `drt start` with a `wireguard` block, whose program is
-    /// `stdlib:wg` when it only reports. This used to be bare `drt wg`,
-    /// back when a block with no program had no other way to run.
-    ///
-    /// Creating the interface needs CAP_NET_ADMIN or root on Linux, root
-    /// on macOS, and wintun.dll on Windows -- so it is `start` that needs
-    /// them, and nothing here does.
-    #[cfg(feature = "wireguard")]
-    Wg {
-        #[command(subcommand)]
-        action: WgAction,
-    },
-    /// An interactive shell on another host, on this terminal.
-    ///
-    /// `drt ssh [user@]host[:port]` over TCP, trusting OpenSSH's
-    /// ~/.ssh/known_hosts (asking about a host it has not seen) and signing
-    /// in with the agent, ~/.ssh's keys, then a password. `--via` reaches
-    /// the host through a relay claim, a record or a signalling URL, as
-    /// `drt p2p` does. `~.` at the start of a line disconnects. The REPL's `:ssh`
-    /// takes the same arguments.
-    #[cfg(feature = "connector-ssh")]
-    Ssh(crate::ssh::SshArgs),
-    /// The ldap connector's calls from this terminal: `search` a filter,
-    /// or `bind` to check a user's password, against the directory the
-    /// config's `connectors.ldap` names. The same connector and scope a
-    /// program gets.
-    #[cfg(feature = "connector-ldap")]
-    Ldap(crate::ldap::Args),
-    /// Peer-to-peer sessions (doc/doc_old/P2P.md): call a peer, park at a
-    /// signalling server, listen on a UDP port, or be the signalling
-    /// server. With no --relay and no --fallback, no machine other than
-    /// the two ends carries a byte of the session; when no such path
-    /// exists, this fails and says so. Every flag is also a key of the
-    /// `commands.p2p` block in --config. A command after -- runs once a
-    /// call's -p ports are bound, and the call ends when it exits, with
-    /// its status.
-    // Boxed: with topics and kv its flags are the largest variant by far,
-    // and every other command would carry that size.
-    #[cfg(feature = "p2p")]
-    P2p(Box<crate::p2p::Args>),
-    /// The key-value store a signalling server keeps (`drt p2p --match
-    /// <port> --kv <dir>`, doc/doc_old/DRT-Signalling.md §10): get, put, rm, ls
-    /// and watch a key at drt://host[:port]/v1/<topic>/kv/<key>. Values are
-    /// UTF-8 text up to 16 KiB; every key has a version, and --if-version
-    /// makes a write compare-and-set.
-    #[cfg(feature = "p2p")]
-    Kv(crate::kv::Args),
-    /// Alias of `drt p2p` for one release: a call or a park prints the
-    /// `drt p2p` form of what it was given and runs as that. SSH over WSS,
-    /// as a dumb pipe. With a URL: bridge this process's stdio to it, the
-    /// OpenSSH ProxyCommand contract, so
-    /// `ssh -o ProxyCommand="drt tunnel wss://gate/fp" user@fp` (and rsync,
-    /// sftp, -L/-R through it) works like normal SSH over the WebSocket
-    /// carrier. With a URL and --local: serve a local port instead, one
-    /// fresh leg per accepted connection. With --listen/--to: accept
-    /// WebSocket connections and bridge each to a TCP target, in front of
-    /// any sshd; this runs as `drt p2p --listen-ws <port> --host <ip>
-    /// --forward <to>`. With --park/--to: the device side of the relay.
-    /// With `rtc:` in place of the URL: `drt p2p <peer> -p :<to>`.
-    ///
-    /// Every flag is also a key of the `tunnel` block in --config, read as
-    /// the `commands.p2p` block for one release with a warning per key.
-    #[cfg(feature = "tunnel")]
-    Tunnel {
-        /// The wss:// or ws:// URL to bridge stdio to, or `rtc:` and a
-        /// record, a file holding one, or an http(s):// signaling endpoint.
-        url: Option<String>,
-        /// With a URL: bind this local address instead of using stdio,
-        /// and give each accepted connection its own fresh leg to the URL
-        /// -- one claim per connection, nothing multiplexed over one.
-        /// `ssh/exec` scoped to this address, `rest` dialing it, or a
-        /// desktop client with no ProxyCommand support, reach a parked
-        /// device this way. A claim the relay refuses closes the local
-        /// connection at once rather than leaving it half-open.
-        ///
-        /// What each flag requires and conflicts with is judged with the
-        /// file's keys in `tunnel::resolve`, not here: a `requires` on
-        /// the flag alone would refuse `--local` beside a `claim` the
-        /// file supplies.
-        #[arg(long, value_name = "HOST:PORT")]
-        local: Option<String>,
-        /// Serve the other half: accept WebSockets here, on any path,
-        /// answering websockify's `binary` subprotocol when offered…
-        #[arg(long)]
-        listen: Option<String>,
-        /// …and bridge each connection to this host:port (used by both
-        /// --listen and --park).
-        #[arg(long)]
-        to: Option<String>,
-        /// The device side of the rendezvous relay: hold a parked leg at
-        /// this /park URL; when a caller claims it, dial --to lazily and
-        /// splice, re-parking a fresh leg immediately. Reconnects forever.
-        #[arg(long)]
-        park: Option<String>,
-        /// Trust this PEM certificate in addition to the public roots --
-        /// an internal CA in front of the gate, typically. Repeatable.
-        /// Added, never substituted: the public roots stay trusted, for
-        /// the same reason `connectors.rest`'s `extra_roots` says so.
-        #[arg(long = "extra-root", value_name = "PEM")]
-        extra_root: Vec<std::path::PathBuf>,
-        /// Send this header on the handshake of every leg this tunnel
-        /// dials, `Name: value` -- a credential the relay reads instead of
-        /// the URL's `?k=`, typically `Authorization: Bearer …`, so the URL
-        /// carries no secret. Repeatable. The block's `headers` map in
-        /// --config is the same thing in a 0600 file, which is where a
-        /// credential belongs; a flag naming a header the file also names
-        /// replaces it.
-        #[arg(long = "header", value_name = "NAME: VALUE")]
-        header: Vec<String>,
-    },
-    /// What can this network do, and what should you do about it.
-    ///
-    /// Prints one of four verdicts — direct, v6-direct, punchable, relay —
-    /// with the measurements that produced it. Exit 0 on a verdict,
-    /// `relay` included: a network that needs a tunnel is a successful
-    /// measurement, not an error. Non-zero means nothing could be
-    /// measured: `relay` is still printed, as the answer that works on any
-    /// network rather than a finding, and `--json` says `"measured": false`.
-    #[cfg(feature = "netcheck")]
-    Netcheck {
-        /// A STUN server, repeatable. Two on separate addresses are needed
-        /// to classify a mapping; `detect_mapping` refuses below two rather
-        /// than guessing, so one server yields "not measured" and the
-        /// relay fallback, never a confident wrong answer.
-        ///
-        /// An override. A `--reflect` edge that names its own pair in its
-        /// answer supplies them, and this flag is for a network being
-        /// diagnosed by hand; when both are given, this wins.
-        #[arg(long = "stun", value_name = "HOST:PORT")]
-        stun: Vec<String>,
-        /// A reflect edge, repeatable. Fills the `address` and `tcp map`
-        /// lines from what an edge saw over TCP, keyed by the `edge` it
-        /// names itself. An edge that does not answer stays "not
-        /// measured", with the reason — never a guess and never a zero.
-        ///
-        /// This is the one flag an ordinary run needs. The first edge is
-        /// asked, before anything is measured, how to measure against it
-        /// -- the STUN pair and the vantage addresses -- and the run
-        /// configures itself from the answer. An edge that answers with
-        /// nothing of the kind leaves the run to `--stun` and
-        /// `--reflect-at`, exactly as before. The evidence block's first
-        /// line says which happened.
-        #[arg(long = "reflect", value_name = "URL")]
-        reflect: Vec<String>,
-        /// Ask `--reflect` at this address rather than at the one its name
-        /// resolves to. Repeatable: each is one vantage, and the `Host`
-        /// stays the name, so one fetchpoint answers from several edges.
-        ///
-        /// One `--reflect` is one vantage whatever its name resolves to,
-        /// so a name with two A records still yields one view per run;
-        /// naming each address here is what gets a comparison. It is
-        /// `curl --resolve` by another name.
-        ///
-        /// An override, like `--stun`: an edge that lists its vantages in
-        /// its answer supplies them, and this flag wins when both are given.
-        #[arg(long = "reflect-at", value_name = "ADDRESS")]
-        reflect_at: Vec<String>,
-        /// Ask a probe edge to connect back to the address it observes,
-        /// and report whether it reached this port.
-        /// Repeatable, asked sequentially and bounded, because the prober
-        /// rate-limits per address.
-        ///
-        /// Probes the service already listening on the port. It binds
-        /// nothing: a diagnostic that opened a socket would be a different
-        /// and more surprising thing, and would want a differently named
-        /// flag saying so.
-        ///
-        /// Needs `--probe-at`. Where a prober is deployed is the edge's
-        /// fact, not this text's: an earlier version of this sentence said
-        /// "not deployed yet" long after one was.
-        #[arg(long = "port", value_name = "N")]
-        port: Vec<u16>,
-        /// The edge the probe's SYN should come from — one this run has not
-        /// contacted for reflect.
-        ///
-        /// `NETCHECK-SPEC.md` §3: with a prober on both gates the original
-        /// asymmetry becomes a client obligation, because a SYN from an
-        /// address the caller just contacted can traverse the mapping the
-        /// caller's own request created and answer `connected` when nothing
-        /// out there can reach them.
-        #[arg(long = "probe-at", value_name = "ADDRESS")]
-        probe_at: Option<String>,
-        /// Send every `--reflect` request from the **same local source
-        /// port**, which is what turns two edges into a TCP mapping
-        /// comparison rather than two unrelated observations.
-        ///
-        /// On by default whenever more than one fetch is planned, which is
-        /// the only time it measures anything, so a bare run gets the
-        /// comparison it can make. This flag forces it for a single fetch
-        /// -- where it measures nothing -- and exists so a script written
-        /// when it was required keeps working. Sequential either way, so a
-        /// NAT may rebind between the requests; the evidence line says so.
-        #[arg(long = "pin-source-port")]
-        pin_source_port: bool,
-        /// Take the UDP mapping from **this local port** rather than an
-        /// ephemeral one. A mapping is a fact about one flow: on a NAT that
-        /// is not port-preserving, the port an ephemeral probe is mapped to
-        /// says nothing about what `udp/51820` will get, so a tool that
-        /// wants the answer for WireGuard's socket asks from WireGuard's
-        /// port. A port that cannot be bound is reported by name under
-        /// `udp map`, never quietly replaced.
-        #[arg(long = "udp-port", value_name = "N")]
-        udp_port: Option<u16>,
-        /// Trust this PEM certificate in addition to the public roots --
-        /// an intercepting proxy's CA, typically. Repeatable. Added, never
-        /// substituted, the same rule and wording `drt tunnel` uses.
-        ///
-        /// This is the flag that makes `netcheck` usable on a corporate
-        /// network, which is the network whose behaviour is hardest to
-        /// guess and where "run netcheck" is most often the advice.
-        /// Without it an intercepted `--reflect` fetch fails
-        /// `UnknownIssuer` and the TCP half reads "not measured" -- an
-        /// honest answer, but not the one the operator can act on.
-        #[arg(long = "extra-root", value_name = "PEM")]
-        extra_root: Vec<std::path::PathBuf>,
-        /// Machine-readable output. The default is human text, because the
-        /// primary consumer is a person deciding what to do next.
-        #[arg(long)]
-        json: bool,
-    },
+    /// A verb from `verbs::VERBS`: the ones a profile may leave out. Listed
+    /// here, before `completions`, which is where `--help` lists them.
+    #[command(flatten)]
+    Verb(crate::verbs::Call),
     /// Print the tab-completion script for a shell, on stdout.
     ///
     /// Generated from this `Cli`, so it completes exactly the verbs and
@@ -603,28 +361,10 @@ pub fn buildinfo(json: bool) -> String {
         "run",
         "start",
     ];
-    if cfg!(feature = "netcheck") {
-        verbs.push("netcheck");
-    }
-    if cfg!(feature = "connector-ssh") {
-        verbs.push("ssh");
-    }
-    if cfg!(feature = "connector-ldap") {
-        verbs.push("ldap");
-    }
-    if cfg!(feature = "tunnel") {
-        verbs.push("tunnel");
-    }
-    if cfg!(feature = "p2p") {
-        verbs.push("p2p");
-        verbs.push("kv");
-    }
-    // `relay`, `stun` and `turn` were verbs here and are not any more: each
-    // is a config block plus `stdlib:<name>` under `start`. `wg` stays,
-    // carrying keygen/pubkey/check -- the three things that are not serving.
-    if cfg!(feature = "wireguard") {
-        verbs.push("wg");
-    }
+    // The verbs a profile may leave out, read off the table that parses
+    // and runs them. `relay`, `stun` and `turn` were verbs and are not any
+    // more: each is a config block plus `stdlib:<name>` under `start`.
+    verbs.extend(crate::verbs::carried());
     verbs.sort_unstable();
 
     // Named by what the profile actually is, not by what was asked for: a
@@ -858,20 +598,6 @@ pub fn run_under(config: &RootConfig, supplied: impl Fn() -> Supplied + 'static)
         budget: config.root.budget,
         numeric: config.root.numeric,
         connectors: Box::new(move || dispatcher_for(&wiring, &supplied()).map(std::sync::Arc::new)),
-    }
-}
-
-/// `drt ldap`: the config's ldap scope, and nothing else of it wired.
-#[cfg(feature = "connector-ldap")]
-fn ldap_verb(cli: &Cli, args: &crate::ldap::Args) -> ExitCode {
-    let outcome =
-        config::load(cli.config.as_deref()).and_then(|config| crate::ldap::run(args, &config));
-    match outcome {
-        Ok(status) => ExitCode::from(status),
-        Err(e) => {
-            eprintln!("drt ldap: {e}");
-            ExitCode::from(2)
-        }
     }
 }
 
@@ -1437,10 +1163,9 @@ pub fn main(cli: Cli) -> ExitCode {
         Command::Deploy => return deploy_verb(&cli),
         Command::Rm => return rm_verb(&cli),
         Command::Commit => return commit_verb(&cli),
-        // Before `assemble`, which would wire the connector a first time:
-        // a `{"prompt": ..}` bind password is asked once, here.
-        #[cfg(feature = "connector-ldap")]
-        Command::Ldap(ref args) => return ldap_verb(&cli, args),
+        // An early verb reads the config itself, before `assemble` would
+        // wire its connectors a first time (`verbs::Run::Early`).
+        Command::Verb(ref call) if call.is_early() => return call.run_early(cli.config.as_deref()),
         // Needs no config: the script is a fact about the binary, and a
         // shell sourcing it at login must not trip over a bad `--config`.
         Command::Completions { shell } => {
@@ -1480,286 +1205,6 @@ pub fn main(cli: Cli) -> ExitCode {
         | Command::Completions { .. } => {
             unreachable!("these verbs are dispatched before assemble")
         }
-        #[cfg(feature = "connector-ldap")]
-        Command::Ldap(_) => unreachable!("ldap is dispatched before assemble"),
-        #[cfg(feature = "wireguard")]
-        Command::Wg {
-            action: WgAction::Keygen,
-        } => {
-            // Two lines, in the order a config wants them, and on stdout
-            // so `drt wg keygen | head -1` is a private key and nothing
-            // else. A key printed among prose is a key someone will paste
-            // with the prose.
-            let (private, public) = crate::wireguard::keygen();
-            println!("{private}");
-            println!("{public}");
-            ExitCode::SUCCESS
-        }
-        #[cfg(feature = "wireguard")]
-        Command::Wg {
-            action: WgAction::Pubkey,
-        } => {
-            let mut key = String::new();
-            if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut key) {
-                eprintln!("drt wg pubkey: cannot read the key from stdin: {e}");
-                return ExitCode::FAILURE;
-            }
-            // The label is the field a reader would go and look at, not the
-            // verb they just typed: `parse_key` prefixes it, and "drt wg
-            // pubkey: drt wg pubkey: ..." helps nobody.
-            match crate::wireguard::parse_key("the key on stdin", &key) {
-                Ok(bytes) => {
-                    println!(
-                        "{}",
-                        crate::wireguard::public_key(&gotatun::x25519::StaticSecret::from(bytes))
-                    );
-                    ExitCode::SUCCESS
-                }
-                Err(e) => {
-                    eprintln!("drt wg pubkey: {e}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
-        #[cfg(feature = "wireguard")]
-        Command::Wg {
-            action: WgAction::Check,
-        } => {
-            let Some(wg_config) = config.wireguard.clone() else {
-                eprintln!("drt wg check: the config names no `wireguard` block");
-                return ExitCode::FAILURE;
-            };
-            match crate::wireguard::validate(&wg_config) {
-                Ok(warnings) => {
-                    for warning in &warnings {
-                        eprintln!("drt wg check: {warning}");
-                    }
-                    // A warning is not a failure: the config works the
-                    // moment the route exists, and an exit code that said
-                    // otherwise would fail a deploy over a note.
-                    let userspace = wg_config.mode == drt_config::WireguardMode::Userspace;
-                    println!(
-                        "ok: {} on port {}, {} peer(s){}",
-                        if userspace {
-                            "userspace"
-                        } else {
-                            &wg_config.interface
-                        },
-                        wg_config.listen_port,
-                        wg_config.peers.len(),
-                        if warnings.is_empty() {
-                            String::new()
-                        } else {
-                            format!(", {} warning(s)", warnings.len())
-                        }
-                    );
-                    // What the mode reaches, from the config alone. No
-                    // port is bound: `check` promises not to create
-                    // anything, and a bound-and-released TCP port is a
-                    // side effect it should keep not having.
-                    if userspace {
-                        let forwards: Vec<String> = wg_config
-                            .forward
-                            .iter()
-                            .map(|f| format!("{} -> {}", f.bind, f.to))
-                            .collect();
-                        let exposes: Vec<String> = wg_config
-                            .expose
-                            .iter()
-                            .map(|e| format!("{} -> {}", e.tunnel, e.to))
-                            .collect();
-                        println!(
-                            "    no interface; {}{}{}",
-                            if forwards.is_empty() {
-                                String::new()
-                            } else {
-                                format!("forwards {}", forwards.join(", "))
-                            },
-                            if forwards.is_empty() || exposes.is_empty() {
-                                ""
-                            } else {
-                                "; "
-                            },
-                            if exposes.is_empty() {
-                                String::new()
-                            } else {
-                                format!("exposes {}", exposes.join(", "))
-                            }
-                        );
-                    }
-                    // A config with no peers is the one a rendezvous
-                    // writes, so `ok: ... 0 peer(s)` reads like a config
-                    // that forgot something. Say what it will actually do
-                    // instead of leaving the operator to guess.
-                    if wg_config.peers.is_empty() {
-                        println!(
-                            "    no peers named: it will {}, {} measure its \
-                             mapping, and wait for `add` on {}",
-                            if userspace {
-                                "run a stack in this process".to_string()
-                            } else {
-                                format!("create {}", wg_config.interface)
-                            },
-                            match &wg_config.address {
-                                Some(cidr) => format!("give it {cidr},"),
-                                None => "which needs an address before it carries \
-                                         anything,"
-                                    .into(),
-                            },
-                            if wg_config.reply_queue.is_empty() {
-                                "a reply_queue it does not have"
-                            } else {
-                                &wg_config.reply_queue
-                            }
-                        );
-                    }
-                    // The config is one question and this machine is
-                    // another, so they get different words and the exit
-                    // code follows only the first. `check` exists so a
-                    // config can be written on a laptop and deployed where
-                    // the privilege is; a laptop with no tun node is not a
-                    // bad config, and failing over one would break the
-                    // workflow the verb is for. Saying nothing was the old
-                    // behaviour, and it let `ok:` be read as "this will
-                    // work here" twice in one evening (issue #21).
-                    // On stderr, beside the config's own warnings, for the
-                    // same reason they are: stdout is the verdict and
-                    // stderr is what qualifies it.
-                    //
-                    // Nothing to establish for a userspace stack: it
-                    // touches neither `/dev/net/tun` nor `CapEff`, so a
-                    // `here:` line about either would be an answer to a
-                    // question the config did not ask.
-                    let here = if userspace {
-                        Vec::new()
-                    } else {
-                        crate::wireguard::interface_here()
-                    };
-                    for finding in &here {
-                        eprintln!("here: {finding}");
-                    }
-                    if !here.is_empty() {
-                        eprintln!(
-                            "      `ok` is the config; `here` is this machine, and the \
-                             exit code follows the config."
-                        );
-                    }
-                    ExitCode::SUCCESS
-                }
-                Err(e) => {
-                    eprintln!("drt wg check: {e}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
-        #[cfg(feature = "tunnel")]
-        Command::Tunnel {
-            url,
-            local,
-            listen,
-            to,
-            park,
-            extra_root,
-            header,
-        } => {
-            // The file's block and the flags, judged together and before
-            // anything is bound: which mode this is, and which keys
-            // disagree, by name.
-            let resolved = match crate::tunnel::resolve(
-                config.tunnel.as_ref(),
-                &crate::tunnel::Flags {
-                    url,
-                    local,
-                    listen,
-                    to,
-                    park,
-                    extra_root,
-                    header,
-                },
-            ) {
-                Ok(resolved) => resolved,
-                Err(e) => {
-                    eprintln!("drt tunnel: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            // Read and parse before anything is dialed, so a wrong path is
-            // a refusal by name rather than a TLS error on the first
-            // connection -- named as the flag or the config key, whichever
-            // the operator wrote.
-            let roots = match crate::roots::load_roots_named(
-                resolved.extra_roots_key,
-                &resolved.extra_roots,
-            ) {
-                Ok(roots) => roots,
-                Err(e) => {
-                    eprintln!("drt tunnel: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            // `drt tunnel` is `drt p2p` now (doc/P2P.md §9): every mode
-            // prints its `drt p2p` form and runs as that, the WebSocket to
-            // TCP bridge as `--listen-ws`. A `--listen` on a name rather
-            // than ip:port has no such form and is served below.
-            #[cfg(feature = "p2p")]
-            if let Some((form, args)) = crate::p2p::from_tunnel(&resolved.mode, &resolved) {
-                eprintln!("drt tunnel: this is `{form}` now; `drt tunnel` goes away in a release");
-                return match crate::p2p::run(&args, &config) {
-                    Ok(status) => ExitCode::from(status),
-                    Err(e) => {
-                        eprintln!("drt p2p: {e}");
-                        ExitCode::FAILURE
-                    }
-                };
-            }
-            if matches!(resolved.mode, crate::tunnel::Mode::Listen { .. }) {
-                eprintln!(
-                    "drt tunnel: the WebSocket to TCP bridge is `drt p2p --listen-ws` now, \
-                     or the `bridge` block under `drt start`; `drt tunnel --listen` goes away \
-                     in a release"
-                );
-            }
-            let runtime = tokio::runtime::Runtime::new().expect("a tokio runtime");
-            let outcome =
-                runtime.block_on(crate::tunnel::run(resolved.mode, &roots, &resolved.headers));
-            // Leak the runtime rather than drop it. tokio 1.53.1 has a
-            // use-after-free in runtime teardown — `BlockingPool::shutdown`
-            // racing a worker's `park::Inner::unpark` into a freed Condvar
-            // (backtrace in doc/Release.md) — and every one of these verbs
-            // resolves a hostname through `lookup_host`, which is a
-            // `spawn_blocking`, so there is always a parked blocking worker
-            // to race. The process is exiting; the OS reclaims everything
-            // drop would have. Leaking costs nothing and removes the whole
-            // class from shipped code.
-            std::mem::forget(runtime);
-            match outcome {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => {
-                    eprintln!("drt tunnel: {e}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
-        #[cfg(feature = "p2p")]
-        // A call's command's status is this command's, as with `ssh host cmd`.
-        Command::P2p(ref args) => match crate::p2p::run(args, &config) {
-            Ok(status) => ExitCode::from(status),
-            Err(e) => {
-                eprintln!("drt p2p: {e}");
-                ExitCode::FAILURE
-            }
-        },
-        #[cfg(feature = "p2p")]
-        Command::Kv(ref args) => ExitCode::from(crate::kv::run(args)),
-        #[cfg(feature = "connector-ssh")]
-        Command::Ssh(ref args) => match crate::ssh::run(args) {
-            // The remote shell's status is this command's, as with `ssh`.
-            Ok(status) => ExitCode::from(status.map_or(0, |s| s.min(255) as u8)),
-            Err(e) => {
-                eprintln!("drt ssh: {e}");
-                ExitCode::from(255)
-            }
-        },
         Command::Buildinfo { json } => {
             print!("{}", buildinfo(json));
             ExitCode::SUCCESS
@@ -1779,75 +1224,7 @@ pub fn main(cli: Cli) -> ExitCode {
                 }
             }
         }
-        #[cfg(feature = "netcheck")]
-        Command::Netcheck {
-            stun,
-            reflect,
-            reflect_at,
-            port,
-            probe_at,
-            pin_source_port,
-            udp_port,
-            extra_root,
-            json,
-        } => {
-            // Before the runtime and before any measurement: a wrong path
-            // should cost nothing and be named, not surface as a TLS error
-            // partway through a diagnostic.
-            let roots = match crate::roots::load_roots(&extra_root) {
-                Ok(roots) => roots,
-                Err(e) => {
-                    eprintln!("drt netcheck: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            let ports: Vec<u16> = port.clone();
-            let inputs = crate::netcheck::Inputs {
-                stun,
-                reflect,
-                reflect_at,
-                port: ports,
-                probe_at,
-                pin_source_port,
-                udp_port,
-            };
-            let runtime = tokio::runtime::Runtime::new().expect("a tokio runtime");
-            // One implementation of the measurement order, shared with the
-            // `netcheck` config block. The order is not obvious -- the
-            // configuration fetch before the measurements, UDP before reflect so
-            // STUN's address wins, the inbound probe last because it needs the
-            // reflect views -- so having it twice would mean having it wrong
-            // once.
-            let m = runtime.block_on(crate::netcheck::run(&inputs, &roots));
-            // The same leak as `stun`/`relay`/`tunnel`, for the same reason:
-            // FM-1, tokio 1.53.1's use-after-free in runtime teardown, and
-            // `detect_mapping` resolves through `lookup_host`, so there is
-            // always a parked blocking worker to race. See doc/Failure-Modes.md.
-            std::mem::forget(runtime);
-
-            let (verdict, why) = crate::netcheck::decide(&m);
-            if json {
-                print!("{}", crate::netcheck::render_json(&m, verdict, why));
-            } else {
-                print!("{}", crate::netcheck::render_text(&m, verdict, why));
-            }
-            // A verdict is a success, `relay` included. Only "nothing could
-            // be measured at all" is a failure, and that is the case where
-            // there was no network to ask rather than a network that
-            // answered badly.
-            //
-            // `probed_anything` and not `udp_mapping.is_none() &&
-            // routable_v6.is_none()`, which is what this was: holding a
-            // routable v6 address is read off the routing table and costs no
-            // packet, so a machine with v6 whose STUN probes all failed
-            // exited 0 while every evidence line that involved asking the
-            // network said `not measured`. The exit status is what a script
-            // reads, so it has to mean what it says.
-            if !m.probed_anything() {
-                return ExitCode::FAILURE;
-            }
-            ExitCode::SUCCESS
-        }
+        Command::Verb(ref call) => call.run(&config),
         Command::Key { ref action } => key_verb(&cli, action),
         Command::Ps(ref args) => match crate::control::run(args) {
             Ok(()) => ExitCode::SUCCESS,

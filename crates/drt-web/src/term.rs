@@ -376,6 +376,16 @@ impl Term {
                 say(Fd::Stdout, &String::from_utf8_lossy(&script));
                 Kind::Exited(0)
             }
+            // A verb from `drt::verbs::VERBS`. The `web` profile carries no
+            // row, so the parser never makes one here; a build that did
+            // would be saying a page can run it, and no page can.
+            Command::Verb(_) => {
+                say(
+                    Fd::Stderr,
+                    "drt: that verb needs a socket or a terminal of its own, and a page has neither\n",
+                );
+                Kind::Exited(1)
+            }
             Command::Ps(_) => {
                 say(
                     Fd::Stderr,

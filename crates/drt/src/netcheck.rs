@@ -7,6 +7,9 @@
 //! justify it, and a measurement that cannot change the verdict is not
 //! taken.
 //!
+//! The verb itself is [`Verb`] and [`verb`], a row of `verbs::VERBS`: the
+//! flags, and the function that gathers, decides and prints.
+//!
 //! ## The split, and why it is the whole file
 //!
 //! [`Measurements`] is data. [`decide`] is a pure function over it, driven
@@ -1657,6 +1660,193 @@ mod block {
             serde_json::from_str(&render_json(&m, verdict, why)).unwrap();
         assert_eq!(drt_config::canon::from_msgpack(&value).unwrap(), printed);
     }
+}
+
+// depth: the `drt netcheck` verb
+
+/// What can this network do, and what should you do about it.
+///
+/// Prints one of four verdicts — direct, v6-direct, punchable, relay —
+/// with the measurements that produced it. Exit 0 on a verdict,
+/// `relay` included: a network that needs a tunnel is a successful
+/// measurement, not an error. Non-zero means nothing could be
+/// measured: `relay` is still printed, as the answer that works on any
+/// network rather than a finding, and `--json` says `"measured": false`.
+#[cfg(feature = "netcheck")]
+#[derive(clap::Args, Clone)]
+pub struct Verb {
+    /// A STUN server, repeatable. Two on separate addresses are needed
+    /// to classify a mapping; `detect_mapping` refuses below two rather
+    /// than guessing, so one server yields "not measured" and the
+    /// relay fallback, never a confident wrong answer.
+    ///
+    /// An override. A `--reflect` edge that names its own pair in its
+    /// answer supplies them, and this flag is for a network being
+    /// diagnosed by hand; when both are given, this wins.
+    #[arg(long = "stun", value_name = "HOST:PORT")]
+    pub stun: Vec<String>,
+    /// A reflect edge, repeatable. Fills the `address` and `tcp map`
+    /// lines from what an edge saw over TCP, keyed by the `edge` it
+    /// names itself. An edge that does not answer stays "not
+    /// measured", with the reason — never a guess and never a zero.
+    ///
+    /// This is the one flag an ordinary run needs. The first edge is
+    /// asked, before anything is measured, how to measure against it
+    /// -- the STUN pair and the vantage addresses -- and the run
+    /// configures itself from the answer. An edge that answers with
+    /// nothing of the kind leaves the run to `--stun` and
+    /// `--reflect-at`, exactly as before. The evidence block's first
+    /// line says which happened.
+    #[arg(long = "reflect", value_name = "URL")]
+    pub reflect: Vec<String>,
+    /// Ask `--reflect` at this address rather than at the one its name
+    /// resolves to. Repeatable: each is one vantage, and the `Host`
+    /// stays the name, so one fetchpoint answers from several edges.
+    ///
+    /// One `--reflect` is one vantage whatever its name resolves to,
+    /// so a name with two A records still yields one view per run;
+    /// naming each address here is what gets a comparison. It is
+    /// `curl --resolve` by another name.
+    ///
+    /// An override, like `--stun`: an edge that lists its vantages in
+    /// its answer supplies them, and this flag wins when both are given.
+    #[arg(long = "reflect-at", value_name = "ADDRESS")]
+    pub reflect_at: Vec<String>,
+    /// Ask a probe edge to connect back to the address it observes,
+    /// and report whether it reached this port.
+    /// Repeatable, asked sequentially and bounded, because the prober
+    /// rate-limits per address.
+    ///
+    /// Probes the service already listening on the port. It binds
+    /// nothing: a diagnostic that opened a socket would be a different
+    /// and more surprising thing, and would want a differently named
+    /// flag saying so.
+    ///
+    /// Needs `--probe-at`. Where a prober is deployed is the edge's
+    /// fact, not this text's: an earlier version of this sentence said
+    /// "not deployed yet" long after one was.
+    #[arg(long = "port", value_name = "N")]
+    pub port: Vec<u16>,
+    /// The edge the probe's SYN should come from — one this run has not
+    /// contacted for reflect.
+    ///
+    /// `NETCHECK-SPEC.md` §3: with a prober on both gates the original
+    /// asymmetry becomes a client obligation, because a SYN from an
+    /// address the caller just contacted can traverse the mapping the
+    /// caller's own request created and answer `connected` when nothing
+    /// out there can reach them.
+    #[arg(long = "probe-at", value_name = "ADDRESS")]
+    pub probe_at: Option<String>,
+    /// Send every `--reflect` request from the **same local source
+    /// port**, which is what turns two edges into a TCP mapping
+    /// comparison rather than two unrelated observations.
+    ///
+    /// On by default whenever more than one fetch is planned, which is
+    /// the only time it measures anything, so a bare run gets the
+    /// comparison it can make. This flag forces it for a single fetch
+    /// -- where it measures nothing -- and exists so a script written
+    /// when it was required keeps working. Sequential either way, so a
+    /// NAT may rebind between the requests; the evidence line says so.
+    #[arg(long = "pin-source-port")]
+    pub pin_source_port: bool,
+    /// Take the UDP mapping from **this local port** rather than an
+    /// ephemeral one. A mapping is a fact about one flow: on a NAT that
+    /// is not port-preserving, the port an ephemeral probe is mapped to
+    /// says nothing about what `udp/51820` will get, so a tool that
+    /// wants the answer for WireGuard's socket asks from WireGuard's
+    /// port. A port that cannot be bound is reported by name under
+    /// `udp map`, never quietly replaced.
+    #[arg(long = "udp-port", value_name = "N")]
+    pub udp_port: Option<u16>,
+    /// Trust this PEM certificate in addition to the public roots --
+    /// an intercepting proxy's CA, typically. Repeatable. Added, never
+    /// substituted, the same rule and wording `drt tunnel` uses.
+    ///
+    /// This is the flag that makes `netcheck` usable on a corporate
+    /// network, which is the network whose behaviour is hardest to
+    /// guess and where "run netcheck" is most often the advice.
+    /// Without it an intercepted `--reflect` fetch fails
+    /// `UnknownIssuer` and the TCP half reads "not measured" -- an
+    /// honest answer, but not the one the operator can act on.
+    #[arg(long = "extra-root", value_name = "PEM")]
+    pub extra_root: Vec<std::path::PathBuf>,
+    /// Machine-readable output. The default is human text, because the
+    /// primary consumer is a person deciding what to do next.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Run `drt netcheck`. Reads nothing of the config.
+#[cfg(feature = "netcheck")]
+pub fn verb(args: &Verb, _config: &drt_config::RootConfig) -> std::process::ExitCode {
+    use std::process::ExitCode;
+    let Verb {
+        stun,
+        reflect,
+        reflect_at,
+        port,
+        probe_at,
+        pin_source_port,
+        udp_port,
+        extra_root,
+        json,
+    } = args.clone();
+    // Before the runtime and before any measurement: a wrong path
+    // should cost nothing and be named, not surface as a TLS error
+    // partway through a diagnostic.
+    let roots = match crate::roots::load_roots(&extra_root) {
+        Ok(roots) => roots,
+        Err(e) => {
+            eprintln!("drt netcheck: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let ports: Vec<u16> = port.clone();
+    let inputs = crate::netcheck::Inputs {
+        stun,
+        reflect,
+        reflect_at,
+        port: ports,
+        probe_at,
+        pin_source_port,
+        udp_port,
+    };
+    let runtime = tokio::runtime::Runtime::new().expect("a tokio runtime");
+    // One implementation of the measurement order, shared with the
+    // `netcheck` config block. The order is not obvious -- the
+    // configuration fetch before the measurements, UDP before reflect so
+    // STUN's address wins, the inbound probe last because it needs the
+    // reflect views -- so having it twice would mean having it wrong
+    // once.
+    let m = runtime.block_on(crate::netcheck::run(&inputs, &roots));
+    // The same leak as `stun`/`relay`/`tunnel`, for the same reason:
+    // FM-1, tokio 1.53.1's use-after-free in runtime teardown, and
+    // `detect_mapping` resolves through `lookup_host`, so there is
+    // always a parked blocking worker to race. See doc/Failure-Modes.md.
+    std::mem::forget(runtime);
+
+    let (verdict, why) = crate::netcheck::decide(&m);
+    if json {
+        print!("{}", crate::netcheck::render_json(&m, verdict, why));
+    } else {
+        print!("{}", crate::netcheck::render_text(&m, verdict, why));
+    }
+    // A verdict is a success, `relay` included. Only "nothing could
+    // be measured at all" is a failure, and that is the case where
+    // there was no network to ask rather than a network that
+    // answered badly.
+    //
+    // `probed_anything` and not `udp_mapping.is_none() &&
+    // routable_v6.is_none()`, which is what this was: holding a
+    // routable v6 address is read off the routing table and costs no
+    // packet, so a machine with v6 whose STUN probes all failed
+    // exited 0 while every evidence line that involved asking the
+    // network said `not measured`. The exit status is what a script
+    // reads, so it has to mean what it says.
+    if !m.probed_anything() {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
 }
 
 #[cfg(test)]
