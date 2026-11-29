@@ -136,13 +136,20 @@ pub enum Wiring {
     /// No scope at all, as the C host's plugins are.
     #[default]
     None,
-    /// A scope of its own, whatever shape the deployment writes.
+    /// A scope of its own, whatever shape the deployment writes. The
+    /// plugin is handed it before any call (`frame::HELLO_TARGET`) and
+    /// says whether it will do, so what qualifies is the plugin's to
+    /// define and nothing the host has to be able to express.
     Own,
     /// A scope shaped like a named family's, so a deployment that already
     /// bounded that family can hand the same bounds over instead of
     /// restating them. The declaration is the plugin saying it understands
     /// that shape; the handover is the operator's to write, and may narrow
     /// what it inherits and never widen it.
+    ///
+    /// **Declared and not built.** The manifest parses; a deployment that
+    /// writes a scope for such a plugin is refused at load, because
+    /// nothing checks the scope against the named family's shape yet.
     Inherit {
         /// The family whose wiring scope this plugin understands.
         from: String,
@@ -171,6 +178,12 @@ pub enum ManifestError {
     Missing(&'static str),
 
     #[error(
+        "the plugin manifest takes the family '{0}', which is the host's own; \
+         a plugin answers under a family of its own"
+    )]
+    HostFamily(String),
+
+    #[error(
         "the plugin manifest declares transport 'process' and no 'exec', so \
          this host has nothing to start"
     )]
@@ -181,6 +194,13 @@ pub enum ManifestError {
          path; a plugin is started by path and never by search"
     )]
     ExecNotAbsolute(String),
+
+    #[error(
+        "the plugin manifest says it pushes and declares scope 'root'; a root \
+         plugin serves several nodes and cannot tell them apart, so it has \
+         nobody to push to. A plugin that pushes is scoped 'node'"
+    )]
+    RootCannotPush,
 
     #[error(
         "the plugin manifest sets {field} to 0, and a plugin that can {consequence} is not wired"
@@ -207,6 +227,8 @@ struct Wire {
     dial_back_timeout_ms: Option<u64>,
     #[serde(default)]
     wiring: Wiring,
+    #[serde(default)]
+    pushes: bool,
 }
 
 /// A plugin's own declaration: the family it answers, how to reach it, and
@@ -237,6 +259,13 @@ pub struct Manifest {
     pub dial_back_timeout_ms: u64,
     /// What wiring scope a deployment may hand it.
     pub wiring: Wiring,
+    /// Whether it says things unprompted (`frame::Push`): a message for
+    /// one of its node's queues, or that what the node exists to serve
+    /// has ended. Declared, because a host that was not told listens for
+    /// none and treats one as a broken stream. `node` scope only: a push
+    /// is addressed to the node the process belongs to, and a `root`
+    /// process belongs to none.
+    pub pushes: bool,
 }
 
 /// What a deployment may raise or lower over the manifest's own numbers.
@@ -311,6 +340,11 @@ impl Manifest {
         if family.is_empty() {
             return Err(ManifestError::Missing("family"));
         }
+        // The hello is a call in this family, and it is trusted to be the
+        // host's because no guest's call can arrive under it.
+        if family == crate::frame::HOST_FAMILY {
+            return Err(ManifestError::HostFamily(family));
+        }
 
         let transport = match wire.transport.as_deref() {
             None => return Err(ManifestError::Missing("transport")),
@@ -347,7 +381,10 @@ impl Manifest {
                 .exec
                 .as_deref()
                 .ok_or(ManifestError::ProcessWithoutExec)?;
-            if !exec.starts_with('/') {
+            // A leading `/` as before, or the platform's own idea of
+            // absolute, which on Windows is a drive path. The first alone
+            // refused every `C:\...`, so no plugin could be wired there.
+            if !exec.starts_with('/') && !std::path::Path::new(exec).is_absolute() {
                 return Err(ManifestError::ExecNotAbsolute(exec.to_string()));
             }
         }
@@ -377,6 +414,10 @@ impl Manifest {
             });
         }
 
+        if wire.pushes && scope == Scope::Root {
+            return Err(ManifestError::RootCannotPush);
+        }
+
         Ok(Manifest {
             family,
             transport,
@@ -386,6 +427,7 @@ impl Manifest {
             call_timeout_ms,
             dial_back_timeout_ms,
             wiring: wire.wiring,
+            pushes: wire.pushes,
         })
     }
 }
@@ -417,6 +459,32 @@ mod tests {
         assert_eq!(m.max_inflight, DEFAULT_MAX_INFLIGHT);
         assert_eq!(m.call_timeout_ms, DEFAULT_CALL_TIMEOUT_MS);
         assert_eq!(m.wiring, Wiring::None);
+    }
+
+    /// Pushing is declared, and only by a plugin that has one node to
+    /// push to.
+    #[test]
+    fn pushing_is_declared_and_is_a_node_plugins() {
+        assert!(!parse(r#"{"family":"e","transport":"tcp"}"#).unwrap().pushes);
+        assert!(
+            parse(r#"{"family":"e","transport":"tcp","pushes":true}"#)
+                .unwrap()
+                .pushes
+        );
+        assert_eq!(
+            parse(r#"{"family":"e","transport":"tcp","scope":"root","pushes":true}"#),
+            Err(ManifestError::RootCannotPush)
+        );
+    }
+
+    /// The host's own family is not a plugin's to take: the hello is a
+    /// call in it, trusted because no guest's call arrives under it.
+    #[test]
+    fn the_hosts_own_family_is_refused() {
+        assert_eq!(
+            parse(r#"{"family":"drt","transport":"tcp"}"#),
+            Err(ManifestError::HostFamily("drt".into()))
+        );
     }
 
     /// Sharing is something a plugin has to ask for in writing.

@@ -130,6 +130,13 @@ impl Channel for Loopback {
     }
 
     fn read_some(&mut self, out: &mut Vec<u8>) -> Result<usize, ChannelError> {
+        // What the peer queued before it died is still read first, the way
+        // a socket hands over its buffer before it reports the close.
+        if self.broken.is_some() && !self.from_peer.is_empty() {
+            let n = self.from_peer.len();
+            out.append(&mut self.from_peer);
+            return Ok(n);
+        }
         if let Some(e) = &self.broken {
             return Err(match e {
                 ChannelError::Closed => ChannelError::Closed,

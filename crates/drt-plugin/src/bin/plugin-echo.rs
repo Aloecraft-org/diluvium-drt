@@ -21,7 +21,8 @@
 //! `doc/Plugins.md` §4.1 claims "a plugin written for fd 3 becomes a `tcp`
 //! or `spawn` plugin by changing where it reads and writes and nothing
 //! else". `serve` below is that claim: one function, generic over
-//! `Read + Write`, and the two ways in are the only code that differs.
+//! `Read + Write`, and the two ways in are `drt_plugin::plugin::connect`,
+//! the same call any plugin makes.
 //!
 //! **The `target` match** in `answer`:
 //!
@@ -30,6 +31,14 @@
 //!   instance from another. Which is the only way to check scope: `root`
 //!   means two callers get one pid back and `node` means they get two.
 //! - `echo/fail` — answer with a `plugin`-class error.
+//! - `drt/hello` — the host handing over a scope. Kept, and refused when
+//!   the scope is the word `refuse`, so a test can see both answers.
+//! - `echo/scope` — answer with whether a hello arrived and the scope it
+//!   carried, which is how a test tells "handed nil" from "never greeted".
+//! - `echo/notify` — push the args as a notice for the queue `inbox`,
+//!   then answer. `echo/end` — push an ending, then answer. Whether the
+//!   host said it listens is not checked, on purpose: that is how a test
+//!   sees what a host does with a push nobody announced.
 //! - `echo/stall` — stay alive and never answer, so the host's call
 //!   deadline is what ends the call.
 //! - `echo/quit` — exit without answering, so the host sees a plugin that
@@ -57,72 +66,28 @@ use drt_plugin::frame::{
 };
 
 fn main() {
-    match std::env::args().position(|a| a == drt_plugin::spawn::DIAL_FLAG) {
-        // The `spawn` transport: dial back, prove who we are, serve.
-        Some(flag_at) => {
-            let addr = std::env::args().nth(flag_at + 1).unwrap_or_else(|| {
-                panic!(
-                    "{} was given without an address",
-                    drt_plugin::spawn::DIAL_FLAG
-                )
-            });
-            let secret = std::env::var(drt_plugin::spawn::SECRET_ENV).unwrap_or_else(|_| {
-                panic!(
-                    "the host dialed this plugin but set no {}",
-                    drt_plugin::spawn::SECRET_ENV
-                )
-            });
-            let mut stream = std::net::TcpStream::connect(&addr)
-                .unwrap_or_else(|e| panic!("the plugin could not dial {addr}: {e}"));
-            // The secret first, raw, before any frame: the host reads
-            // exactly this many bytes and will not look at a frame until
-            // it matches.
-            stream
-                .write_all(secret.as_bytes())
-                .unwrap_or_else(|e| panic!("the plugin could not present its secret: {e}"));
-            stream
-                .flush()
-                .unwrap_or_else(|e| panic!("the plugin could not present its secret: {e}"));
-            serve(&mut stream);
-        }
-        // The `process` transport: fd 3 is already the channel.
-        None => serve(&mut from_fd_three()),
-    }
-}
-
-/// The channel the `process` transport put on fd 3 before exec; see
-/// `process::PLUGIN_FD`.
-#[cfg(unix)]
-fn from_fd_three() -> std::fs::File {
-    use std::os::unix::io::FromRawFd;
-    // SAFETY: the host `dup2`'d the plugin's end of a socketpair onto fd 3
-    // before exec, and nothing else in this process owns it.
-    unsafe { std::fs::File::from_raw_fd(3) }
-}
-
-/// There is no fd 3 off unix, so a host that started this fixture without
-/// telling it where to dial has made a mistake worth naming.
-#[cfg(not(unix))]
-fn from_fd_three() -> std::fs::File {
-    panic!(
-        "this plugin was started with no {}, and there is no fd 3 on this platform \
-         to fall back to",
-        drt_plugin::spawn::DIAL_FLAG
-    );
+    // Either way in, obtained the way any plugin obtains it. Only the loop
+    // below is the fixture's own, because it misbehaves on request and
+    // `plugin::serve` will not.
+    let mut stream = drt_plugin::plugin::connect()
+        .unwrap_or_else(|e| panic!("the fixture could not reach its host: {e}"));
+    serve(&mut stream);
 }
 
 /// Serve frames over whatever stream the caller obtained.
 ///
 /// The one function both transports share, and the point of the fixture:
 /// nothing below this line knows how the bytes arrive.
-fn serve<C: Read + Write>(channel: &mut C) {
+fn serve<C: Read + Write + ?Sized>(channel: &mut C) {
     let mut pending = Vec::new();
     let mut chunk = [0u8; 4096];
+    // The scope a hello carried: `None` until one arrives.
+    let mut greeted: Option<rmpv::Value> = None;
 
     loop {
         while let Some((request, used)) = decode(&pending) {
             pending.drain(..used);
-            if !answer(channel, request) {
+            if !answer(channel, request, &mut greeted) {
                 return;
             }
         }
@@ -143,8 +108,31 @@ fn decode(buf: &[u8]) -> Option<(Request, usize)> {
 }
 
 /// Answer one call. `false` means stop serving.
-fn answer<C: Read + Write>(channel: &mut C, request: Request) -> bool {
+fn answer<C: Read + Write + ?Sized>(
+    channel: &mut C,
+    request: Request,
+    greeted: &mut Option<rmpv::Value>,
+) -> bool {
     let body = match request.target.as_str() {
+        frame::HELLO_TARGET => {
+            let scope = frame::hello_scope(request.args).unwrap_or(rmpv::Value::Nil);
+            if scope.as_str() == Some("refuse") {
+                ReplyBody::Err {
+                    error: PluginError::declined("scope_refused", "the fixture was told to refuse"),
+                }
+            } else {
+                *greeted = Some(scope);
+                ReplyBody::Ok {
+                    value: rmpv::Value::Nil,
+                }
+            }
+        }
+        "echo/scope" => ReplyBody::Ok {
+            value: rmpv::Value::Map(vec![
+                ("greeted".into(), greeted.is_some().into()),
+                ("scope".into(), greeted.clone().unwrap_or(rmpv::Value::Nil)),
+            ]),
+        },
         "echo/say" => ReplyBody::Ok {
             value: request.args.unwrap_or(rmpv::Value::Nil),
         },
@@ -158,6 +146,20 @@ fn answer<C: Read + Write>(channel: &mut C, request: Request) -> bool {
                 message: "the fixture was asked to fail".into(),
             },
         },
+        "echo/notify" | "echo/end" => {
+            let push = if request.target == "echo/end" {
+                frame::Push::ended("the fixture was asked to end")
+            } else {
+                frame::Push::notice("inbox", request.args.unwrap_or(rmpv::Value::Nil))
+            };
+            let bytes = frame::encode(&push).expect("a push this fixture built must encode");
+            if channel.write_all(&bytes).is_err() {
+                return false;
+            }
+            ReplyBody::Ok {
+                value: rmpv::Value::Nil,
+            }
+        }
         "echo/quit" => return false,
         // Alive, reading, and never answering: the plugin that is working
         // on something and has not finished. `echo/quit` cannot stand in
