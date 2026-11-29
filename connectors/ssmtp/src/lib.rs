@@ -21,7 +21,8 @@
 //! message carries. Both are the guest's to set because neither routes: a
 //! relay reads nothing from them and a client only threads on them, so the
 //! check is on shape rather than on trust, in [`msg_ids_of`]. No other
-//! header is the guest's to name; [`SsmtpScope::from`] says why.
+//! header is the guest's to name; [`SsmtpScope::from`] says why, and
+//! [`SsmtpScope::reply_to`] is the same argument for where answers go.
 //!
 //! The reference is discofetch's `deploy/mail/df-mail-puller`, which exists
 //! precisely because "a guest has no SMTP" (`api/supervisor.lua:5182`): the
@@ -32,7 +33,8 @@
 //! ## surface block
 //!
 //! - [`SsmtpConnector`] — the only entry point; `send` is the only verb.
-//! - [`SsmtpScope`] — the wiring: relay, credential, sender, allowlist.
+//! - [`SsmtpScope`] — the wiring: relay, credential, sender, where answers
+//!   go, allowlist.
 //! - Bounds: [`MAX_BODY_BYTES`], [`MAX_SUBJECT_BYTES`], [`MAX_RECIPIENTS`],
 //!   [`MAX_REFERENCES`], [`MAX_MSGID_BYTES`], [`FOLD_AT_BYTES`],
 //!   [`DEFAULT_TIMEOUT_MS`], [`DEFAULT_PORT`].
@@ -127,6 +129,14 @@ pub struct SsmtpScope {
     /// set this**, which is the point: an app that could choose its own From
     /// could send mail as anyone the relay will carry.
     pub from: String,
+    /// Where an answer goes: the `Reply-To:` header, when a person reads a
+    /// different inbox than `from`'s. One address, with or without a
+    /// display name. **The guest cannot set this either**, for `from`'s
+    /// reason: a program that could would send mail as the deployment with
+    /// the answers diverted to any address it likes. It is a header only;
+    /// the envelope sender stays `from`, so bounces do not follow it.
+    #[serde(default)]
+    pub reply_to: Option<String>,
     /// Who this deployment may write to. `@example.com` allows a whole
     /// domain; anything else is an exact address. Empty is a startup
     /// refusal, not a connector that answers nothing.
@@ -183,6 +193,15 @@ impl SsmtpScope {
                  domain and needs one",
                 self.from
             ));
+        }
+        if let Some(reply_to) = &self.reply_to {
+            header_safe("reply_to", reply_to)?;
+            if domain_of(reply_to).is_none() {
+                return Err(format!(
+                    "scope.reply_to {reply_to:?} names no @domain; it is the one address \
+                     answers go to, so leave it out or name an address"
+                ));
+            }
         }
         // The one that would otherwise be found by tcpdump. AUTH is
         // base64, not encryption, so a credential with no TLS under it is a
@@ -242,7 +261,7 @@ struct SsmtpScopeType;
 
 impl ScopeType for SsmtpScopeType {
     fn describe(&self) -> &str {
-        "{host, port?, starttls?, user?, pass?, from, allow: [...], timeout_ms?}"
+        "{host, port?, starttls?, user?, pass?, from, reply_to?, allow: [...], timeout_ms?}"
     }
 
     fn validate(&self, scope: Option<&Scope>) -> Result<(), String> {
@@ -315,6 +334,10 @@ struct SendArgs {
     /// The thread, oldest first. Absent, it is `in_reply_to`.
     #[serde(default)]
     references: Option<rmpv::Value>,
+    /// Read only to be refused by name: the header is the scope's, and a
+    /// call that named one and was ignored would lose every answer quietly.
+    #[serde(default)]
+    reply_to: Option<rmpv::Value>,
 }
 
 #[derive(Default)]
@@ -563,14 +586,17 @@ pub fn rfc5322_date(unix_secs: u64) -> String {
 }
 
 fn headers(scope: &SsmtpScope, msg: &Message, stamp: &Stamp) -> String {
-    let mut out = format!(
-        "From: {}\r\nTo: {}\r\nSubject: {}\r\nDate: {}\r\nMessage-ID: {}\r\n",
-        scope.from,
+    let mut out = format!("From: {}\r\n", scope.from);
+    if let Some(reply_to) = &scope.reply_to {
+        out.push_str(&format!("Reply-To: {reply_to}\r\n"));
+    }
+    out.push_str(&format!(
+        "To: {}\r\nSubject: {}\r\nDate: {}\r\nMessage-ID: {}\r\n",
         msg.recipients.join(", "),
         msg.subject,
         stamp.date,
         stamp.message_id
-    );
+    ));
     if !msg.in_reply_to.is_empty() {
         out.push_str(&fold_ids("In-Reply-To", &msg.in_reply_to));
     }
@@ -602,6 +628,12 @@ impl Connector for SsmtpConnector {
         )
         .map_err(|e| CallError::new(format!("arguments do not parse: {e}")))?;
 
+        if args.reply_to.is_some() {
+            return Err(CallError::new(
+                "reply_to is not the call's to set; where answers go is the deployment's, \
+                 as `reply_to` in the ssmtp scope beside `from`",
+            ));
+        }
         let recipients = recipients_of(&args.to).map_err(CallError::new)?;
         // The refusal names the address, because "denied" without it sends
         // the reader to guess which of four recipients was the problem.

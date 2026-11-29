@@ -674,3 +674,115 @@ fn pass_env_is_read_at_startup_and_refused_by_name_when_unset() {
     )])))
     .unwrap();
 }
+
+/// `scope_for` with a `reply_to` beside its `from`.
+fn scope_answering_to(port: u16, reply_to: &str) -> Scope {
+    let Scope(rmpv::Value::Map(mut pairs)) = scope_for(port, &["@example.com"]) else {
+        unreachable!("scope_for builds a map")
+    };
+    pairs.push(("reply_to".into(), reply_to.into()));
+    Scope(rmpv::Value::Map(pairs))
+}
+
+/// Issue #29: a deployment sending from a `no-reply@` names where answers
+/// go, and that is a header only. The envelope sender, where bounces go,
+/// stays the scope's `from`.
+#[tokio::test]
+async fn answers_go_to_the_scopes_reply_to_and_the_envelope_stays_from() {
+    let (port, log) = fake_relay().await;
+    SsmtpConnector::new()
+        .call(
+            "ssmtp/send",
+            Some(args("someone@example.com".into(), "Hello", "a body\n")),
+            Some(&scope_answering_to(
+                port,
+                "Michael <michael@discofetch.net>",
+            )),
+        )
+        .await
+        .unwrap();
+    let sent = log.lock().unwrap().clone();
+
+    let headers = unfolded_headers(&sent);
+    let at = |line: &str| {
+        headers
+            .iter()
+            .position(|l| l == line)
+            .unwrap_or_else(|| panic!("{line:?} is not a header: {headers:?}"))
+    };
+    // Directly under From, so the two lines that say who this is from and
+    // who reads the answer sit together, above anything the guest wrote.
+    assert_eq!(
+        at("Reply-To: Michael <michael@discofetch.net>"),
+        at("From: Michael at Discofetch <no-reply@discofetch.net>") + 1
+    );
+    assert!(
+        sent.contains(&"MAIL FROM:<no-reply@discofetch.net>".to_string()),
+        "{sent:?}"
+    );
+}
+
+/// A scope that names none sends none: the header is never invented.
+#[tokio::test]
+async fn no_reply_to_in_the_scope_is_no_reply_to_on_the_wire() {
+    let sent = wire_of(args("someone@example.com".into(), "Hello", "a body\n"))
+        .await
+        .unwrap();
+    assert!(
+        !sent
+            .iter()
+            .any(|l| l.to_ascii_lowercase().starts_with("reply-to")),
+        "{sent:?}"
+    );
+}
+
+/// The header is the scope's. A call that names one is refused by name
+/// before anything is sent, with or without one in the scope: ignoring it
+/// would lose every answer and say nothing.
+#[tokio::test]
+async fn a_call_cannot_say_where_answers_go() {
+    let mut named = args("someone@example.com".into(), "Hello", "a body\n");
+    let rmpv::Value::Map(pairs) = &mut named else {
+        unreachable!("args builds a map")
+    };
+    pairs.push(("reply_to".into(), "attacker@evil.example".into()));
+
+    let why = wire_of(named.clone()).await.unwrap_err();
+    assert!(why.contains("reply_to") && why.contains("scope"), "{why}");
+
+    let (port, log) = fake_relay().await;
+    let why = SsmtpConnector::new()
+        .call(
+            "ssmtp/send",
+            Some(named),
+            Some(&scope_answering_to(port, "michael@discofetch.net")),
+        )
+        .await
+        .unwrap_err()
+        .detail;
+    assert!(why.contains("reply_to") && why.contains("scope"), "{why}");
+    assert!(log.lock().unwrap().is_empty(), "nothing reached the relay");
+}
+
+/// An ill-formed `reply_to` is found at startup, as `from` is, and not at
+/// the first send.
+#[test]
+fn a_reply_to_that_is_not_an_address_is_refused_at_startup() {
+    let ty = SsmtpConnector::new().scope_type();
+    let with = |reply_to: &str| scope_answering_to(587, reply_to);
+
+    let why = ty
+        .validate(Some(&with("a@b.net\r\nBcc: x@y.net")))
+        .unwrap_err();
+    assert!(why.contains("reply_to"), "{why}");
+    for not_an_address in ["", "Michael", "michael@"] {
+        let why = ty.validate(Some(&with(not_an_address))).unwrap_err();
+        assert!(
+            why.contains("scope.reply_to") && why.contains("@domain"),
+            "{not_an_address:?}: {why}"
+        );
+    }
+    ty.validate(Some(&with("michael@discofetch.net"))).unwrap();
+    ty.validate(Some(&with("Michael <michael@discofetch.net>")))
+        .unwrap();
+}
