@@ -15,6 +15,93 @@
   ],
   "releases": [
     {
+      "version": "0.8.1",
+      "tag": "v0.8.1",
+      "date": null,
+      "status": "unreleased",
+      "stable": true,
+      "mirror": false,
+      "dv_abi": 2,
+      "diluvium": "da9bbdf77a48b2603fc2d9a72201c3a4efbfa079",
+      "diluvium_build": null,
+      "diluvium_version": "0.17.4",
+      "connectors": {
+        "full": [
+          "time",
+          "fs",
+          "crypto",
+          "aloecrypt",
+          "sql",
+          "ssh",
+          "rest",
+          "ssmtp",
+          "ldap",
+          "xmpp",
+          "exec",
+          "data",
+          "socket",
+          "ws",
+          "net",
+          "kv",
+          "listen"
+        ],
+        "slim": [
+          "time",
+          "fs",
+          "crypto",
+          "aloecrypt",
+          "listen"
+        ],
+        "wasi": [
+          "time",
+          "fs",
+          "crypto",
+          "aloecrypt",
+          "sql",
+          "listen"
+        ],
+        "web": [
+          "time",
+          "fs",
+          "crypto",
+          "aloecrypt"
+        ]
+      },
+      "features": {
+        "full": [
+          "regex",
+          "json",
+          "msgpack",
+          "snapshot",
+          "numeric"
+        ],
+        "slim": [
+          "regex",
+          "json",
+          "msgpack",
+          "snapshot"
+        ],
+        "wasi": [
+          "regex",
+          "json",
+          "msgpack",
+          "snapshot"
+        ],
+        "web": [
+          "regex",
+          "json",
+          "msgpack",
+          "snapshot",
+          "numeric"
+        ]
+      },
+      "summary": "**Unreleased.** The follow-up to 0.8.0; the changes merged so far\nare listed below.\n",
+      "upgrading": null,
+      "latest": false,
+      "sections": {},
+      "notes_md": "## [0.8.1] - unreleased\n\n`v0.8.1` &middot; dv ABI 2 &middot; diluvium `da9bbdf77a48` (v0.17.4)\n\n**Unreleased.** The follow-up to 0.8.0; the changes merged so far\nare listed below.\n\n### Connectors\n\n- `full`: `time`, `fs`, `crypto`, `aloecrypt`, `sql`, `ssh`, `rest`, `ssmtp`, `ldap`, `xmpp`, `exec`, `data`, `socket`, `ws`, `net`, `kv`, `listen`\n- `slim`: `time`, `fs`, `crypto`, `aloecrypt`, `listen`\n- `wasi`: `time`, `fs`, `crypto`, `aloecrypt`, `sql`, `listen`\n- `web`: `time`, `fs`, `crypto`, `aloecrypt`\n\n### Core features\n\n- `full`: `regex`, `json`, `msgpack`, `snapshot`, `numeric`\n- `slim`: `regex`, `json`, `msgpack`, `snapshot`\n- `wasi`: `regex`, `json`, `msgpack`, `snapshot`\n- `web`: `regex`, `json`, `msgpack`, `snapshot`, `numeric`\n"
+    },
+    {
       "version": "0.8.0",
       "tag": "v0.8.0",
       "date": "2026-11-29",
