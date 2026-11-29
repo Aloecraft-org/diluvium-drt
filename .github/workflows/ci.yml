@@ -7,7 +7,15 @@ on:
   # (.claude/rules/merging.md).
   push:
     branches: [main]
+  # Every base, `dev` among them. `dev` is the integration branch: thread
+  # pull requests merge into it and it reaches main as one pull request
+  # (.claude/rules/integration.md). It has no push trigger: every commit
+  # on it arrived through a pull request that ran here.
   pull_request:
+  # The merge queue on `dev` (.github/rulesets/dev.json) tests each queued
+  # pull request on top of the ones ahead of it, and merges it only when
+  # this passes there.
+  merge_group:
   workflow_dispatch:
 
 # A newer commit on the same pull request cancels the run it replaces, so
