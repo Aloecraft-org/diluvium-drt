@@ -637,7 +637,8 @@ impl drt_rtc::Relay for PeerRelay {
     > {
         let (to, dial, roots) = (to.to_string(), self.dial.clone(), self.roots.clone());
         Box::pin(async move {
-            let peer = Peer::parse(&to)?;
+            // The caller's words, so never a path on this machine.
+            let peer = Peer::parse_named(&to)?;
             if matches!(peer.how, super::peer::How::Ws(_)) {
                 return Err("a relay calls DRT peers, not WebSocket relays".into());
             }

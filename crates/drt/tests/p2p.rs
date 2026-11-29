@@ -1238,6 +1238,52 @@ fn a_relay_joins_two_sessions_and_the_caller_is_told() {
         b"x\n",
     );
     assert!(out.is_empty() && err.contains("not a relay"), "{err}");
+    // A refusal is not a missing path: a fingerprint that differs ends the
+    // call, and the fallback, which could not check it, is not tried.
+    let wrong = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    let (out, err) = call(
+        &destination.record,
+        &["--fingerprint", wrong, "--fallback", &relay.record],
+        b"x\n",
+    );
+    assert!(out.is_empty() && err.contains("not the"), "{err}");
+    assert!(
+        !err.contains("via relay") && !err.contains("through"),
+        "{err}"
+    );
+}
+
+/// A destination named by a file is that file here, where the caller is:
+/// the relay is told the record, not a path it would look for on its own
+/// disk.
+#[test]
+fn a_relay_is_told_the_record_a_callers_file_holds() {
+    let port = echo();
+    let destination = Listening::start(Some(&format!("127.0.0.1:{port}")), false);
+    let relay = Listening::start(Some(""), false);
+    let here = tempfile::tempdir().unwrap();
+    std::fs::write(here.path().join("peer.json"), &destination.record).unwrap();
+    let mut child = drt()
+        .args(["p2p", "peer.json", "--relay", &relay.record])
+        .current_dir(here.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    std::thread::spawn(move || {
+        let _ = stdin.write_all(b"from a file\n");
+        std::thread::sleep(Duration::from_millis(1500));
+    });
+    let out = child.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "from a file\n",
+        "{err}"
+    );
+    assert!(err.contains("via relay"), "{err}");
 }
 
 /// Inside a project, `--listen` writes its record under .drt_root/live so

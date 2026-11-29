@@ -201,7 +201,8 @@ pub struct ServeSettings {
 #[derive(Debug)]
 pub struct CallRole {
     pub peer: Peer,
-    /// The peer as typed: what a relay is told to call (§4.1).
+    /// What a relay is told to call (§4.1): the peer as typed, or its
+    /// record when that was read from a file.
     pub destination: String,
     pub maps: Vec<PortMap>,
     pub dial: Dial,
@@ -483,8 +484,16 @@ pub fn resolve_with(
                 authorized_keys.as_ref().map(|(_, s)| *s),
             )?;
             belongs("token_file", "a park", from_path(&token_file))?;
-            let destination = peer.clone();
+            let typed = peer.clone();
             let peer = Peer::parse(&peer)?;
+            // A record read from a file here goes as the record: the path
+            // names nothing on the relay's machine.
+            let destination = match &peer.how {
+                peer::How::Record(record) => record
+                    .encode()
+                    .map_err(|e| format!("the peer's record: {e}"))?,
+                _ => typed,
+            };
             let maps = ports
                 .map(|(list, _)| {
                     list.iter()

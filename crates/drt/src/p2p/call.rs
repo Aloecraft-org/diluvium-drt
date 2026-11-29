@@ -287,15 +287,21 @@ pub async fn session(
 ) -> Result<Connected, String> {
     match (&role.relay, &role.fallback) {
         (Some(relay), _) => through(relay, role, roots).await,
-        (None, Some(fallback)) => match connect(&role.peer, &role.dial, roots).await {
+        (None, Some(fallback)) => match reach(&role.peer, &role.dial, roots).await {
             Ok(c) => Ok(c),
-            Err(why) => {
+            Err(Failed { why, no_path: true }) => {
                 eprintln!(
                     "drt p2p: no direct path ({why}); through {}",
                     fallback.shown()
                 );
                 through(fallback, role, roots).await
             }
+            // Refused before any path was tried: a fingerprint that
+            // differs, a signalling server that said no. The fallback is
+            // for a network with no path, and it cannot check
+            // --fingerprint, so going through it here would drop the one
+            // check the caller asked for.
+            Err(Failed { why, .. }) => Err(why),
         },
         (None, None) => match reach(&role.peer, &role.dial, roots).await {
             Ok(c) => Ok(c),

@@ -412,6 +412,8 @@ drt p2p --relay drt://relay.example:5001 drt://signal.example/v1/mypc
 1. Call the relay as any peer is called.
 2. Once the control channel is up, send the destination, the positional,
    inside the session: `{"t":"call","to":"<peer address>"}` on `control`.
+   A positional that names a file is sent as the record the file holds;
+   the relay reads `to` as an address or a record, never as a path.
 3. The relay calls the destination itself and joins the two sessions:
    every Wisp packet from the caller goes to the destination as it is,
    and every packet from the destination to the caller, so the relay reads
@@ -429,7 +431,9 @@ touch with a relay cannot tell it was one.
 ### 4.2 `--fallback <peer>`
 
 Try direct first. If ICE finds no pair, do what `--relay` does. The
-session reports which path it took.
+session reports which path it took. A call refused before ICE, by
+`--fingerprint` or by the signalling server, fails and does not fall
+back.
 
 ### 4.3 The parked side behind a relay
 
