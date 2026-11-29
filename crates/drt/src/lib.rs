@@ -77,6 +77,9 @@ pub mod ssh;
 // `drt ldap` and the one wiring per process of an ldap scope.
 #[cfg(feature = "connector-ldap")]
 pub mod ldap;
+// The one resolution per process of an xmpp scope's password.
+#[cfg(feature = "connector-xmpp")]
+pub mod xmpp;
 // `drt p2p`: one verb for peer-to-peer sessions (doc/P2P.md).
 #[cfg(feature = "p2p")]
 pub mod p2p;

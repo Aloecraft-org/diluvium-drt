@@ -1,0 +1,25 @@
+{
+  "_comment": "The operator's file. The account, its password and whom it may write to live here.",
+
+  "program": { "path": "app.dlua" },
+
+  "caps": [
+    { "capability": "host:xmpp/*" }
+  ],
+
+  "connectors": {
+    "xmpp": {
+      "scope": {
+        "jid": "bot@localhost",
+        "password": { "env": "XMPP_PASSWORD" },
+        "host": "127.0.0.1",
+        "port": 5222,
+        "tls": "none",
+        "allow": ["@localhost"]
+      }
+    }
+  },
+
+  "_omits": "example: omits TLS, which every real server wants: drop `tls` (STARTTLS is the default) or say \"direct\". `none` is refused at startup for any host but loopback, so a password never crosses a network in the clear.",
+  "_budget": "example: omits budget, which a real deployment states; 06-budgets is the one that shows it."
+}

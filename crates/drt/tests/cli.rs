@@ -426,7 +426,7 @@ fn every_profile_name_is_a_feature_the_binary_probes() {
 #[test]
 fn profile_matches_its_manifest() {
     const PROFILES: [&str; 4] = ["full", "slim", "wasi", "web"];
-    const LEAVES: [&str; 32] = [
+    const LEAVES: [&str; 33] = [
         "aloelite",
         "cli",
         "connector-aloecrypt",
@@ -444,6 +444,7 @@ fn profile_matches_its_manifest() {
         "connector-ssmtp",
         "connector-time",
         "connector-ws",
+        "connector-xmpp",
         "listen",
         "netcheck",
         "numeric",
@@ -551,6 +552,7 @@ fn profile_matches_its_manifest() {
     feature!("connector-ssmtp");
     feature!("connector-time");
     feature!("connector-ws");
+    feature!("connector-xmpp");
     feature!("listen");
     feature!("netcheck");
     feature!("numeric");

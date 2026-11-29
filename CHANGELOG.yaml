@@ -90,7 +90,7 @@ releases:
     diluvium: da9bbdf77a48b2603fc2d9a72201c3a4efbfa079
     diluvium_version: "0.17.4"
     connectors:
-      full: [time, fs, crypto, aloecrypt, sql, ssh, rest, ssmtp, ldap, exec, data, socket, ws, net, kv, listen]
+      full: [time, fs, crypto, aloecrypt, sql, ssh, rest, ssmtp, ldap, xmpp, exec, data, socket, ws, net, kv, listen]
       slim: [time, fs, crypto, aloecrypt, listen]
       wasi: [time, fs, crypto, aloecrypt, sql, listen]
       web: [time, fs, crypto, aloecrypt]

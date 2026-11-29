@@ -84,6 +84,7 @@ const PROFILE_FULL: &[&str] = &[
     "connector-ssmtp",
     "connector-time",
     "connector-ws",
+    "connector-xmpp",
     "listen",
     "netcheck",
     "numeric",
@@ -585,6 +586,7 @@ pub enum Command {
         feature = "connector-rest",
         feature = "connector-ssmtp",
         feature = "connector-ldap",
+        feature = "connector-xmpp",
         feature = "connector-exec",
         feature = "connector-socket",
         feature = "connector-ws",
@@ -633,6 +635,9 @@ pub fn buildinfo(json: bool) -> String {
     }
     if cfg!(feature = "connector-ldap") {
         connectors.push("ldap");
+    }
+    if cfg!(feature = "connector-xmpp") {
+        connectors.push("xmpp");
     }
     if cfg!(feature = "connector-exec") {
         connectors.push("exec");
@@ -809,6 +814,7 @@ fn enabled_features() -> Vec<&'static str> {
     feature!("connector-socket");
     feature!("connector-time");
     feature!("connector-ws");
+    feature!("connector-xmpp");
     feature!("listen");
     feature!("netcheck");
     feature!("numeric");
@@ -1016,6 +1022,19 @@ pub fn wire_connectors_with(config: &RootConfig, supplied: &Supplied) -> Result<
                     wiring.scope.clone(),
                 )
                 .map_err(|e| e.to_string())?,
+            // `ldap`'s discipline for chat: the scope holds the account, its
+            // password (resolved once per process, `xmpp::password`) and
+            // whom it may write to; a program holds sessions by handle.
+            #[cfg(feature = "connector-xmpp")]
+            "xmpp" => registry
+                .wire(
+                    "xmpp",
+                    std::sync::Arc::new(drt_connector_xmpp::XmppConnector::with_password(
+                        crate::xmpp::password(wiring.scope.as_ref())?,
+                    )),
+                    wiring.scope.clone(),
+                )
+                .map_err(|e| e.to_string())?,
             #[cfg(feature = "connector-exec")]
             "exec" => {
                 let _ = std::io::Write::write_all(
@@ -1116,7 +1135,7 @@ pub fn wire_connectors_with(config: &RootConfig, supplied: &Supplied) -> Result<
 /// handed-in transport; `a_supplied_backing_may_not_shadow_a_builtin`
 /// checks the two agree.
 fn carries_builtin(family: &str) -> bool {
-    let carried: [(&str, bool); 13] = [
+    let carried: [(&str, bool); 14] = [
         ("time", cfg!(feature = "connector-time")),
         ("fs", cfg!(feature = "connector-fs")),
         ("sql", cfg!(feature = "connector-sql")),
@@ -1126,6 +1145,7 @@ fn carries_builtin(family: &str) -> bool {
         ("rest", cfg!(feature = "connector-rest")),
         ("ssmtp", cfg!(feature = "connector-ssmtp")),
         ("ldap", cfg!(feature = "connector-ldap")),
+        ("xmpp", cfg!(feature = "connector-xmpp")),
         ("exec", cfg!(feature = "connector-exec")),
         ("socket", cfg!(feature = "connector-socket")),
         ("ws", cfg!(feature = "connector-ws")),
@@ -1144,8 +1164,8 @@ fn carries_builtin(family: &str) -> bool {
 /// quiet kind of wrong.
 #[cfg(feature = "plugins")]
 const BUILTIN_FAMILIES: &[&str] = &[
-    "time", "fs", "sql", "crypto", "data", "ssh", "rest", "ssmtp", "ldap", "exec", "socket", "ws",
-    "net", "kv",
+    "time", "fs", "sql", "crypto", "data", "ssh", "rest", "ssmtp", "ldap", "xmpp", "exec",
+    "socket", "ws", "net", "kv",
 ];
 
 /// Every plugin family's name, judged before anything is wired.

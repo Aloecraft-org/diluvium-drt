@@ -1347,6 +1347,7 @@ dependencies = [
  "drt-connector-ssmtp",
  "drt-connector-time",
  "drt-connector-ws",
+ "drt-connector-xmpp",
  "drt-hostcall",
  "drt-platform",
  "drt-plugin",
@@ -1683,6 +1684,30 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "webpki-roots 0.26.11",
+]
+
+[[package]]
+name = "drt-connector-xmpp"
+version = "0.8.0"
+dependencies = [
+ "async-trait",
+ "base64",
+ "drt-caps",
+ "drt-config",
+ "drt-connector",
+ "drt-platform",
+ "hmac 0.12.1",
+ "quick-xml",
+ "rcgen 0.13.2",
+ "rmpv",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-rustls",
  "webpki-roots 0.26.11",
 ]
 
@@ -3885,6 +3910,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "quick-xml"
+version = "0.37.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "331e97a1af0bf59823e6eadffe373d7b27f485be8748f71471c662c1f269b7fb"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5166,7 +5200,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
