@@ -164,7 +164,7 @@ impl Term {
     }
 
     /// One command's connectors, made from the backings.
-    fn supplied(&self) -> cli::Supplied {
+    fn supplied(&self) -> drt::connectors::Supplied {
         make_supplied(&self.backings)
     }
 
@@ -405,7 +405,7 @@ impl Term {
 
 /// Connectors for one command (or one `:run` program), made from the
 /// backings: each gets its own, as each `drt` invocation in a shell would.
-fn make_supplied(backings: &BTreeMap<String, Backing>) -> cli::Supplied {
+fn make_supplied(backings: &BTreeMap<String, Backing>) -> drt::connectors::Supplied {
     backings
         .iter()
         .map(|(family, make)| (family.clone(), make()))

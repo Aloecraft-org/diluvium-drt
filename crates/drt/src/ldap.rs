@@ -14,7 +14,7 @@
 //! ## surface block
 //!
 //! - Entry points: [`Args`] and [`run`], the verb; [`connector`], the one
-//!   wiring of a scope per process, which `cli::wire_connectors` uses too.
+//!   wiring of a scope per process, which `connectors::BUILTINS` uses too.
 //! - Configurable values: none here; the scope is `connectors.ldap`.
 //! - Fan-out: [`Action`], `search`, `bind` and `groups`, one per connector
 //!   call.

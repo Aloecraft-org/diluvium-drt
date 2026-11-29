@@ -100,8 +100,8 @@ a C API. Subprocess plus msgpack is the better design, not a workaround.
 
 ### 3.1 Builtin and plugin, defined once
 
-A **builtin** is compiled in, gated by a cargo feature, wired by the
-static match in `wire_connectors`, listed by `drt buildinfo`. A
+A **builtin** is compiled in, gated by a cargo feature, wired from its
+row in `BUILTINS` (`crates/drt/src/connectors.rs`), listed by `drt buildinfo`. A
 **plugin** is declared by a manifest, wired by a `plugins` block at
 startup, listed by `capabilities/list` with `kind = "plugin"` and its
 owner. One registry, one dispatcher, one resolve-by-family; a second
