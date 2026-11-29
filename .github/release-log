@@ -1,5 +1,6 @@
 # Every published release of Aloecraft-org/diluvium-drt, newest first: tag, channel, date.
 # Written by release.yml on every publish; do not edit by hand.
+v0.8.0	stable	2026-11-29
 v0.8.0-dev.83	dev	2026-11-29
 v0.8.0-dev.82	dev	2026-11-29
 v0.8.0-dev.81	dev	2026-11-29
