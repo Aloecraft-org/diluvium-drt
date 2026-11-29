@@ -96,6 +96,9 @@ pub mod turn;
 #[cfg(feature = "wireguard")]
 pub mod userspace;
 // The WebRTC host inside `drt start` (doc/BrowserAccess.md).
+/// The verbs a profile may leave out as one table, and the clap glue that
+/// makes each row an ordinary subcommand.
+pub mod verbs;
 #[cfg(feature = "webrtc")]
 pub mod webrtc;
 #[cfg(feature = "wireguard")]

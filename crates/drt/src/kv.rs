@@ -4,7 +4,8 @@
 //! ## surface block
 //!
 //! - Entry points: [`Args`] and [`Action`], the command line; [`run`],
-//!   one action carried out, returning the exit status.
+//!   one action carried out, returning the exit status; [`Verb`] and
+//!   [`verb`], `drt kv` as a row of `verbs::VERBS`.
 //! - Configurable: [`MAX_LIST_REPLY`], the largest listing read.
 //! - Fan-out: [`Action`], the five actions, and the one match on it in
 //!   [`run`]. Every action is one request of DRT-Signalling §10, made through
@@ -374,6 +375,24 @@ async fn act(
             Ok(2)
         }
     }
+}
+
+// depth: the `drt kv` verb
+
+/// The key-value store a signalling server keeps (`drt p2p --match
+/// <port> --kv <dir>`, doc/doc_old/DRT-Signalling.md §10): get, put, rm, ls
+/// and watch a key at drt://host[:port]/v1/<topic>/kv/<key>. Values are
+/// UTF-8 text up to 16 KiB; every key has a version, and --if-version
+/// makes a write compare-and-set.
+#[derive(clap::Args)]
+pub struct Verb {
+    #[command(flatten)]
+    pub args: Args,
+}
+
+/// Run `drt kv`. Reads nothing of the config.
+pub fn verb(verb: &Verb, _config: &drt_config::RootConfig) -> std::process::ExitCode {
+    std::process::ExitCode::from(run(&verb.args))
 }
 
 #[cfg(test)]
