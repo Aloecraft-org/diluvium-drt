@@ -450,3 +450,26 @@ through `DrtTerm(sink, backings)` and `DrtSwarm(..., backings)`; drt.js
 as files in the page's filesystem so examples/07-sql runs unchanged in
 the browser. #81 route 2 (bundled SQLite for wasm32-unknown-unknown)
 stays parked. #82 is PR #83's; backings are per kernel so they fit it.
+
+## 2026-11-29 run: an integration branch, dev, and owner-paths gone
+
+Plan: the owner asked (after 0.8.0 was cut) for aloelite's flow here
+(aloelite #44/#45): thread pull requests merge into `dev` through a merge
+queue, and `dev` reaches main as one pull request the owner merges. That
+merge is the gate, so the owner-paths check and its `owner-ok` label go.
+Two pull requests: CI for `dev` (this one, branch
+claude/project-thread-ahs7up), and a PROPOSAL with the rule, the
+authority change and the owner-paths removal (the same branch plus
+-proposal). The one-file-per-run log waits for technoproj #28, since
+operating.md is placed by technoproj.
+
+Done:
+- ci.yml: a `merge_group` trigger. `pull_request` already runs for every
+  base, so pull requests into `dev` are checked; `dev` gets no push
+  trigger and nothing releases from it (dev-build.yml stays main-only).
+- `.github/rulesets/dev.json`: the ruleset the owner imports for `dev`,
+  with main's checks (owner-paths aside) required and a merge queue.
+- `.github/rulesets/main.json`: the 24 `features (<name>)` contexts are
+  one `features` job now (the matrix became a loop), so the file named
+  checks that no longer run. It names `features`.
+- `dev` created from main at 83c9579 (v0.8.0).
