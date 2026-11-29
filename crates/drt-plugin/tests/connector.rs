@@ -238,3 +238,95 @@ fn pid_seen_by(c: &PluginConnector, caller: Caller) -> u64 {
         .as_u64()
         .unwrap_or_else(|| panic!("a pid, not {answer}"))
 }
+
+// The scope a deployment hands over.
+
+const TAKES_A_SCOPE: &str = r#","wiring":{"takes":"own"}"#;
+
+fn call_with(
+    c: &PluginConnector,
+    target: &str,
+    scope: Option<&Scope>,
+) -> drt_connector::CallResult {
+    pollster::block_on(c.call(target, None, scope))
+}
+
+fn field<'a>(map: &'a rmpv::Value, key: &str) -> &'a rmpv::Value {
+    map.as_map()
+        .and_then(|m| m.iter().find(|(k, _)| k.as_str() == Some(key)))
+        .map(|(_, v)| v)
+        .unwrap_or_else(|| panic!("no '{key}' in {map}"))
+}
+
+/// A plugin whose manifest says it takes a scope has it before the first
+/// call it answers, exactly as the deployment wrote it.
+#[test]
+fn a_plugin_that_takes_a_scope_is_handed_it_before_the_first_call() {
+    let c = connector(TAKES_A_SCOPE);
+    let scope = Scope(rmpv::Value::Map(vec![(
+        "interfaces".into(),
+        rmpv::Value::Array(vec!["can0".into()]),
+    )]));
+    let answer = call_with(&c, "echo/scope", Some(&scope)).expect("an answer");
+    assert_eq!(field(&answer, "greeted").as_bool(), Some(true), "{answer}");
+    assert_eq!(field(&answer, "scope"), &scope.0, "{answer}");
+}
+
+/// It is greeted even when the deployment wrote no scope, with nil: "you
+/// were given nothing" is a thing a plugin that takes a scope must be
+/// able to refuse.
+#[test]
+fn a_plugin_that_takes_a_scope_is_told_when_there_is_none() {
+    let c = connector(TAKES_A_SCOPE);
+    let answer = call_with(&c, "echo/scope", None).expect("an answer");
+    assert_eq!(field(&answer, "greeted").as_bool(), Some(true), "{answer}");
+    assert!(field(&answer, "scope").is_nil(), "{answer}");
+}
+
+/// A manifest that declares no wiring is sent no hello: the C host sends
+/// none, and a plugin written for it must work here unchanged.
+#[test]
+fn a_plugin_that_takes_no_scope_is_sent_no_hello() {
+    let c = connector("");
+    let answer = call_with(&c, "echo/scope", None).expect("an answer");
+    assert_eq!(field(&answer, "greeted").as_bool(), Some(false), "{answer}");
+}
+
+/// A refused scope is the answer to the call that started the plugin and
+/// to every call after it, in the plugin's own words.
+#[test]
+fn a_refused_scope_is_every_calls_answer() {
+    let c = connector(TAKES_A_SCOPE);
+    let scope = Scope("refuse".into());
+    for _ in 0..2 {
+        let err = call_with(&c, "echo/say", Some(&scope)).expect_err("a refusal");
+        assert_eq!(
+            err.detail,
+            "the plugin 'echo' refused the scope it was given: scope_refused: the fixture \
+             was told to refuse"
+        );
+    }
+}
+
+/// What a deployment may write as the scope is the manifest's to say: none
+/// for a plugin that takes none, anything for one that takes its own, and
+/// none yet for one that asks to inherit, which is not built.
+#[test]
+fn the_manifest_decides_whether_a_scope_may_be_written() {
+    let scope = Scope("anything".into());
+    let takes_none = connector("").scope_type();
+    assert!(takes_none.validate(None).is_ok());
+    assert_eq!(
+        takes_none.validate(Some(&scope)),
+        Err("takes no scope".to_string())
+    );
+
+    let takes_own = connector(TAKES_A_SCOPE).scope_type();
+    assert!(takes_own.validate(None).is_ok());
+    assert!(takes_own.validate(Some(&scope)).is_ok());
+
+    let inherits = connector(r#","wiring":{"takes":"inherit","from":"rest"}"#).scope_type();
+    assert!(inherits.validate(None).is_ok());
+    let refusal = inherits.validate(Some(&scope)).expect_err("not built");
+    assert!(refusal.contains("inherit 'rest's scope"), "{refusal}");
+}

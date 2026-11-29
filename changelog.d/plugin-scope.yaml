@@ -1,0 +1,22 @@
+added:
+  - |
+    A plugin is handed the scope its deployment wrote for it. A manifest
+    that declares `"wiring": {"takes": "own"}` is sent the `scope` of its
+    `plugins` entry before any program's call, as a call to `drt/hello`
+    that no program can make, and answers whether the scope will do. What
+    qualifies is the plugin's to define, so a plugin can bound itself in
+    terms the host has no words for. A refusal is every later call's
+    error, in the plugin's words. `drt_plugin::plugin::serve_scoped` is
+    the plugin's side. A manifest that declares no wiring is sent no
+    hello, as under diluvium's own host.
+changed:
+  - |
+    A `scope` written for a plugin whose manifest takes none is refused
+    when the config loads, by family. `"takes": "inherit"` still parses
+    and is refused a scope with a sentence saying it is not built.
+  - "No plugin may take the family `drt`, which is the host's own."
+fixed:
+  - |
+    A plugin that answered a call and then exited could have that last
+    answer replaced by "the plugin is gone": the close was reported before
+    the reply ahead of it in the stream was read.

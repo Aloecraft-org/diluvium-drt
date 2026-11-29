@@ -136,13 +136,20 @@ pub enum Wiring {
     /// No scope at all, as the C host's plugins are.
     #[default]
     None,
-    /// A scope of its own, whatever shape the deployment writes.
+    /// A scope of its own, whatever shape the deployment writes. The
+    /// plugin is handed it before any call (`frame::HELLO_TARGET`) and
+    /// says whether it will do, so what qualifies is the plugin's to
+    /// define and nothing the host has to be able to express.
     Own,
     /// A scope shaped like a named family's, so a deployment that already
     /// bounded that family can hand the same bounds over instead of
     /// restating them. The declaration is the plugin saying it understands
     /// that shape; the handover is the operator's to write, and may narrow
     /// what it inherits and never widen it.
+    ///
+    /// **Declared and not built.** The manifest parses; a deployment that
+    /// writes a scope for such a plugin is refused at load, because
+    /// nothing checks the scope against the named family's shape yet.
     Inherit {
         /// The family whose wiring scope this plugin understands.
         from: String,
@@ -169,6 +176,12 @@ pub enum ManifestError {
 
     #[error("the plugin manifest names no {0}")]
     Missing(&'static str),
+
+    #[error(
+        "the plugin manifest takes the family '{0}', which is the host's own; \
+         a plugin answers under a family of its own"
+    )]
+    HostFamily(String),
 
     #[error(
         "the plugin manifest declares transport 'process' and no 'exec', so \
@@ -311,6 +324,11 @@ impl Manifest {
         if family.is_empty() {
             return Err(ManifestError::Missing("family"));
         }
+        // The hello is a call in this family, and it is trusted to be the
+        // host's because no guest's call can arrive under it.
+        if family == crate::frame::HOST_FAMILY {
+            return Err(ManifestError::HostFamily(family));
+        }
 
         let transport = match wire.transport.as_deref() {
             None => return Err(ManifestError::Missing("transport")),
@@ -420,6 +438,16 @@ mod tests {
         assert_eq!(m.max_inflight, DEFAULT_MAX_INFLIGHT);
         assert_eq!(m.call_timeout_ms, DEFAULT_CALL_TIMEOUT_MS);
         assert_eq!(m.wiring, Wiring::None);
+    }
+
+    /// The host's own family is not a plugin's to take: the hello is a
+    /// call in it, trusted because no guest's call arrives under it.
+    #[test]
+    fn the_hosts_own_family_is_refused() {
+        assert_eq!(
+            parse(r#"{"family":"drt","transport":"tcp"}"#),
+            Err(ManifestError::HostFamily("drt".into()))
+        );
     }
 
     /// Sharing is something a plugin has to ask for in writing.

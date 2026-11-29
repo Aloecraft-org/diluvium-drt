@@ -11,8 +11,13 @@
 //! - [`PluginError::failed`], [`PluginError::declined`] — the two errors a
 //!   plugin may say, by who is at fault.
 //!
+//! - [`hello`], [`hello_scope`] — the arguments of the one call the host
+//!   makes on its own behalf, written and read.
+//!
 //! Configurable values:
 //! - [`PROTOCOL_VERSION`] — the `version` field every frame carries.
+//! - [`HOST_FAMILY`], [`HELLO_TARGET`] — the family no plugin may take,
+//!   and the call in it that hands a plugin its scope.
 //! - [`MAX_FRAME_BYTES`] — the refusal ceiling on a declared length.
 //! - [`LENGTH_PREFIX`] — four, and the reason it is not a varint.
 //!
@@ -54,6 +59,40 @@ pub const MAX_FRAME_BYTES: u32 = 16 * 1024 * 1024;
 
 /// Four bytes, big-endian, ahead of every frame body.
 pub const LENGTH_PREFIX: usize = 4;
+
+/// The family that is the host's own. No plugin may take it, so a target
+/// in it can only have come from the host and never from a guest: a
+/// guest's call reaches a plugin under the plugin's family and no other.
+pub const HOST_FAMILY: &str = "drt";
+
+/// The call that hands a plugin the scope its deployment wrote for it,
+/// made before any guest's and only to a plugin whose manifest says it
+/// takes one. An ordinary request and an ordinary reply rather than a
+/// frame of its own, so a plugin answers it with the loop it already has:
+/// `ok` accepts the scope and an error refuses it.
+pub const HELLO_TARGET: &str = "drt/hello";
+
+/// The hello's arguments: the family the plugin was wired as, and the
+/// scope, nil when the deployment wrote none.
+pub fn hello(family: &str, scope: Option<&rmpv::Value>) -> rmpv::Value {
+    rmpv::Value::Map(vec![
+        ("family".into(), family.into()),
+        ("scope".into(), scope.cloned().unwrap_or(rmpv::Value::Nil)),
+    ])
+}
+
+/// The scope out of a hello's arguments, `None` when the deployment wrote
+/// none.
+pub fn hello_scope(args: Option<rmpv::Value>) -> Option<rmpv::Value> {
+    let rmpv::Value::Map(fields) = args? else {
+        return None;
+    };
+    fields
+        .into_iter()
+        .find(|(key, _)| key.as_str() == Some("scope"))
+        .map(|(_, scope)| scope)
+        .filter(|scope| !scope.is_nil())
+}
 
 /// A call, host to plugin.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

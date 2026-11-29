@@ -31,6 +31,10 @@
 //!   instance from another. Which is the only way to check scope: `root`
 //!   means two callers get one pid back and `node` means they get two.
 //! - `echo/fail` — answer with a `plugin`-class error.
+//! - `drt/hello` — the host handing over a scope. Kept, and refused when
+//!   the scope is the word `refuse`, so a test can see both answers.
+//! - `echo/scope` — answer with whether a hello arrived and the scope it
+//!   carried, which is how a test tells "handed nil" from "never greeted".
 //! - `echo/stall` — stay alive and never answer, so the host's call
 //!   deadline is what ends the call.
 //! - `echo/quit` — exit without answering, so the host sees a plugin that
@@ -73,11 +77,13 @@ fn main() {
 fn serve<C: Read + Write + ?Sized>(channel: &mut C) {
     let mut pending = Vec::new();
     let mut chunk = [0u8; 4096];
+    // The scope a hello carried: `None` until one arrives.
+    let mut greeted: Option<rmpv::Value> = None;
 
     loop {
         while let Some((request, used)) = decode(&pending) {
             pending.drain(..used);
-            if !answer(channel, request) {
+            if !answer(channel, request, &mut greeted) {
                 return;
             }
         }
@@ -98,8 +104,31 @@ fn decode(buf: &[u8]) -> Option<(Request, usize)> {
 }
 
 /// Answer one call. `false` means stop serving.
-fn answer<C: Read + Write + ?Sized>(channel: &mut C, request: Request) -> bool {
+fn answer<C: Read + Write + ?Sized>(
+    channel: &mut C,
+    request: Request,
+    greeted: &mut Option<rmpv::Value>,
+) -> bool {
     let body = match request.target.as_str() {
+        frame::HELLO_TARGET => {
+            let scope = frame::hello_scope(request.args).unwrap_or(rmpv::Value::Nil);
+            if scope.as_str() == Some("refuse") {
+                ReplyBody::Err {
+                    error: PluginError::declined("scope_refused", "the fixture was told to refuse"),
+                }
+            } else {
+                *greeted = Some(scope);
+                ReplyBody::Ok {
+                    value: rmpv::Value::Nil,
+                }
+            }
+        }
+        "echo/scope" => ReplyBody::Ok {
+            value: rmpv::Value::Map(vec![
+                ("greeted".into(), greeted.is_some().into()),
+                ("scope".into(), greeted.clone().unwrap_or(rmpv::Value::Nil)),
+            ]),
+        },
         "echo/say" => ReplyBody::Ok {
             value: request.args.unwrap_or(rmpv::Value::Nil),
         },

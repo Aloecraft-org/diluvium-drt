@@ -4,9 +4,11 @@
 //!
 //! - Entry points: [`serve`], which is a plugin's whole `main`: it obtains
 //!   the stream the host offered and answers each call with a handler.
-//!   [`connect`] is the first half alone, for a plugin that drives its own
-//!   loop, and [`serve_on`] the second, over a stream obtained some other
-//!   way.
+//!   [`serve_scoped`] is the same for a plugin whose manifest says it
+//!   takes a scope: the handler is built from the scope, or the scope is
+//!   refused. [`connect`] is the first half alone, for a plugin that
+//!   drives its own loop, and [`serve_on`] and [`serve_scoped_on`] the
+//!   second, over a stream obtained some other way.
 //! - Configurable values: none. Where to dial and the secret to present
 //!   are the host's, handed over as [`DIAL_FLAG`] and [`SECRET_ENV`].
 //! - Fan-out: the two ways in, in [`connect`]. Dial-back when the host
@@ -32,7 +34,7 @@
 
 use std::io::{self, Read, Write};
 
-use crate::frame::{self, PluginError, Reply, ReplyBody, Request, PROTOCOL_VERSION};
+use crate::frame::{self, PluginError, Reply, ReplyBody, Request, HELLO_TARGET, PROTOCOL_VERSION};
 use crate::spawn::{DIAL_FLAG, SECRET_ENV};
 
 /// What a handler answers one call with: the value the guest receives, or
@@ -61,6 +63,26 @@ where
     serve_on(&mut connect()?, handler)
 }
 
+/// Be a plugin that takes a scope (`"wiring": {"takes": "own"}` in its
+/// manifest): obtain the stream, then build the handler from the scope
+/// the deployment wrote.
+///
+/// `init` is given that scope, `None` when the deployment wrote none, and
+/// answers with the handler every later call reaches, or with why the
+/// scope will not do. A refusal is sent to the host, which answers every
+/// guest's call with it, and ends the plugin with an `Err` saying the
+/// same.
+///
+/// A host that sends no hello, as diluvium's own does, is a host with no
+/// scope to hand over: `init` is then given `None` on the first call.
+pub fn serve_scoped<I, H>(init: I) -> io::Result<()>
+where
+    I: FnOnce(Option<rmpv::Value>) -> Result<H, PluginError>,
+    H: FnMut(&str, Option<rmpv::Value>) -> Answer,
+{
+    serve_scoped_on(&mut connect()?, init)
+}
+
 /// Obtain the stream the host offered this process.
 pub fn connect() -> io::Result<Box<dyn Stream>> {
     let mut args = std::env::args();
@@ -82,6 +104,73 @@ where
     C: Read + Write + ?Sized,
     H: FnMut(&str, Option<rmpv::Value>) -> Answer,
 {
+    answer_each(channel, |target, args| (handler(target, args), true))
+}
+
+/// [`serve_scoped`], over a stream obtained some other way.
+pub fn serve_scoped_on<C, I, H>(channel: &mut C, init: I) -> io::Result<()>
+where
+    C: Read + Write + ?Sized,
+    I: FnOnce(Option<rmpv::Value>) -> Result<H, PluginError>,
+    H: FnMut(&str, Option<rmpv::Value>) -> Answer,
+{
+    let mut init = Some(init);
+    let mut handler: Option<H> = None;
+    let mut refused: Option<String> = None;
+    answer_each(channel, |target, args| {
+        if let Some(handler) = handler.as_mut() {
+            return (handler(target, args), true);
+        }
+        let Some(init) = init.take() else {
+            // Unreachable while a refusal stops the loop, and answered
+            // rather than assumed so.
+            return (
+                Err(PluginError::declined("no_scope", "the scope was refused")),
+                false,
+            );
+        };
+        // The hello carries the scope and is answered for itself. Any
+        // other first call is a host that greets nobody: no scope, and
+        // the call is the handler's to answer.
+        let greeted = target == HELLO_TARGET;
+        let scope = if greeted {
+            frame::hello_scope(args.clone())
+        } else {
+            None
+        };
+        match init(scope) {
+            Ok(built) => {
+                let built = handler.insert(built);
+                if greeted {
+                    (Ok(rmpv::Value::Nil), true)
+                } else {
+                    (built(target, args), true)
+                }
+            }
+            Err(error) => {
+                refused = Some(format!("{}: {}", error.code, error.message));
+                (Err(error), false)
+            }
+        }
+    })?;
+    match refused {
+        None => Ok(()),
+        Some(why) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("the scope this plugin was handed will not do: {why}"),
+        )),
+    }
+}
+
+// depth: the frame loop
+
+/// Read calls off `channel` and write back what `answer` says to each,
+/// until the host closes the stream or `answer` says to stop (`false`).
+fn answer_each<C, F>(channel: &mut C, mut answer: F) -> io::Result<()>
+where
+    C: Read + Write + ?Sized,
+    F: FnMut(&str, Option<rmpv::Value>) -> (Answer, bool),
+{
     let mut pending = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {
@@ -94,7 +183,8 @@ where
                 Err(e) => return Err(io::Error::new(io::ErrorKind::InvalidData, e.to_string())),
             };
             pending.drain(..used);
-            let body = match handler(&request.target, request.args) {
+            let (answer, go_on) = answer(&request.target, request.args);
+            let body = match answer {
                 Ok(value) => ReplyBody::Ok { value },
                 Err(error) => ReplyBody::Err { error },
             };
@@ -108,6 +198,9 @@ where
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
             channel.write_all(&bytes)?;
             channel.flush()?;
+            if !go_on {
+                return Ok(());
+            }
         }
         match channel.read(&mut chunk)? {
             0 => return Ok(()),
@@ -243,6 +336,83 @@ mod tests {
                     code: "asked_to_fail".into(),
                     message: "it was asked to".into(),
                 }
+            }
+        );
+    }
+
+    fn scoped(from_host: Vec<u8>) -> (io::Result<()>, Vec<Reply>) {
+        let mut channel = Canned {
+            from_host: io::Cursor::new(from_host),
+            to_host: Vec::new(),
+        };
+        let served = serve_scoped_on(&mut channel, |scope| {
+            let word = match scope {
+                None => "hello".to_string(),
+                Some(scope) => scope
+                    .as_str()
+                    .ok_or_else(|| PluginError::declined("bad_scope", "the scope is one word"))?
+                    .to_string(),
+            };
+            Ok(move |_: &str, _: Option<rmpv::Value>| Ok(word.as_str().into()))
+        });
+        (served, replies(&channel.to_host))
+    }
+
+    /// The hello is answered for itself, and the handler it built answers
+    /// what follows with the scope it was built from.
+    #[test]
+    fn a_scope_builds_the_handler_before_the_first_call() {
+        let scope = rmpv::Value::from("good day");
+        let mut from_host = request(1, HELLO_TARGET, Some(frame::hello("greet", Some(&scope))));
+        from_host.extend(request(2, "greet/word", None));
+        let (served, replies) = scoped(from_host);
+        served.expect("the host closing the stream is not an error");
+        assert_eq!(replies.len(), 2);
+        assert_eq!(
+            replies[0].body,
+            ReplyBody::Ok {
+                value: rmpv::Value::Nil
+            }
+        );
+        assert_eq!(
+            replies[1].body,
+            ReplyBody::Ok {
+                value: "good day".into()
+            }
+        );
+    }
+
+    /// A host that sends no hello has no scope to hand over, and the
+    /// first call is still answered.
+    #[test]
+    fn a_host_that_greets_nobody_is_served_with_no_scope() {
+        let (served, replies) = scoped(request(4, "greet/word", None));
+        served.expect("served");
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].id, 4);
+        assert_eq!(
+            replies[0].body,
+            ReplyBody::Ok {
+                value: "hello".into()
+            }
+        );
+    }
+
+    /// A scope that will not do is refused to the host in the plugin's
+    /// words, and nothing after it is answered.
+    #[test]
+    fn a_refused_scope_is_said_and_ends_the_plugin() {
+        let scope = rmpv::Value::from(5);
+        let mut from_host = request(1, HELLO_TARGET, Some(frame::hello("greet", Some(&scope))));
+        from_host.extend(request(2, "greet/word", None));
+        let (served, replies) = scoped(from_host);
+        let err = served.expect_err("a refusal");
+        assert!(err.to_string().contains("bad_scope"), "{err}");
+        assert_eq!(replies.len(), 1);
+        assert_eq!(
+            replies[0].body,
+            ReplyBody::Err {
+                error: PluginError::declined("bad_scope", "the scope is one word")
             }
         );
     }

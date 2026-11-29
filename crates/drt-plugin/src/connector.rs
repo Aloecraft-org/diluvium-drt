@@ -11,6 +11,9 @@
 //!   manifest's, read once at construction and enforced here.
 //! - Fan-out: [`start`], the match from `manifest::Transport` to a channel.
 //!   Three arms today, and the only place this file knows transports apart.
+//!   [`Greeting`], where a started plugin stands with the scope it was
+//!   handed. The match on `manifest::Wiring` in `scope_type`, which is
+//!   what a deployment may write as this plugin's scope.
 //!
 //! # What this is
 //!
@@ -59,18 +62,39 @@
 //! takes one away when its owner dies. A `root` instance is not released
 //! by any one node dying, because it is not that node's; it goes at
 //! [`Connector::finish`] with everything else.
+//!
+//! # The other scope: what the deployment handed over
+//!
+//! The manifest's `scope` above is whose process it is. Its `wiring` is a
+//! different thing with an unlucky name in common: the *place* a
+//! deployment bounds the plugin to, the `scope` key of its `plugins`
+//! entry. A plugin whose manifest says it takes one (`"takes": "own"`) is
+//! sent it before anything else, as a call to [`frame::HELLO_TARGET`] that
+//! no guest can make, and no guest's call goes out until the plugin has
+//! answered. An `ok` is the plugin accepting the scope; an error is the
+//! plugin refusing it, and that sentence is every later call's answer.
+//!
+//! A plugin whose manifest declares no wiring is sent no hello at all,
+//! which is the C host's behaviour and what keeps a plugin written for
+//! that host working here unchanged.
+//!
+//! What qualifies as a scope is the plugin's to say, because the host
+//! cannot express it: a CAN plugin's scope names interfaces and frame
+//! ids, and nothing compiled into this binary knows what those are. So
+//! the host checks only that a plugin which takes no scope is given none,
+//! at load, and the plugin checks the shape, at its first call.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use drt_caps::Scope;
+use drt_caps::{Scope, ScopeType};
 use drt_connector::{Asker, CallError, CallResult, Caller, Connector};
 
 use crate::channel::{Channel, ChannelError};
-use crate::frame::{ErrorClass, Reply, ReplyBody};
-use crate::manifest::{Manifest, Scope as PluginScope, Transport};
+use crate::frame::{self, ErrorClass, Reply, ReplyBody};
+use crate::manifest::{Manifest, Scope as PluginScope, Transport, Wiring};
 use crate::session::{Session, SessionError};
 
 /// A plugin family, served by one process this host starts on first use.
@@ -84,7 +108,28 @@ pub struct PluginConnector {
     /// one entry for a `root` plugin, one per calling node for a `node`
     /// one, and a `BTreeMap` rather than a hash so that `finish`'s report
     /// comes out in a stable order.
-    instances: Mutex<BTreeMap<Caller, Session<Box<dyn Channel + Send>>>>,
+    instances: Mutex<BTreeMap<Caller, Instance>>,
+}
+
+/// One running plugin process, and where it stands with its scope.
+struct Instance {
+    session: Session<Box<dyn Channel + Send>>,
+    greeting: Greeting,
+}
+
+/// Whether a plugin has taken the scope it was handed.
+enum Greeting {
+    /// Nothing is owed: the manifest declares no wiring scope, so no
+    /// hello was sent, or one was and the plugin answered `ok`.
+    Done,
+    /// The hello went out under this wire id and is not answered yet. No
+    /// guest's call is sent before it is.
+    Sent(u64),
+    /// The plugin refused its scope, or never answered, in these words.
+    /// Terminal for the instance, for the reason a failed session is:
+    /// every later call gets the same sentence rather than a second
+    /// process started to refuse the same scope.
+    Refused(String),
 }
 
 impl PluginConnector {
@@ -181,6 +226,21 @@ impl Connector for PluginConnector {
         }
     }
 
+    /// What a deployment may write as this plugin's scope, by what the
+    /// manifest says it takes. The shape itself is the plugin's to check
+    /// (see the module header), so this gates only whether there may be
+    /// one.
+    fn scope_type(&self) -> Box<dyn ScopeType> {
+        match &self.manifest.wiring {
+            Wiring::None => Box::new(drt_caps::NoScope),
+            Wiring::Own => Box::new(OwnScope),
+            Wiring::Inherit { from } => Box::new(InheritedScope {
+                describe: format!("a scope shaped like '{from}'s, which is not built"),
+                from: from.clone(),
+            }),
+        }
+    }
+
     /// Answer one call from an unnamed caller.
     ///
     /// The trait's required method, and what a harness or the process's
@@ -212,49 +272,96 @@ impl Connector for PluginConnector {
         asker: &Asker<'_>,
         call: &str,
         args: Option<rmpv::Value>,
-        _scope: Option<&Scope>,
+        scope: Option<&Scope>,
     ) -> CallResult {
         let key = self.key_for(&asker.caller);
 
-        // Start on first use for this key, and queue the call. Both happen
-        // under one lock and neither yields while holding it.
-        let id = {
+        // Start on first use for this key. The start and the hello happen
+        // under one lock and neither yields while holding it: a second
+        // caller for the same key cannot race in and start a second
+        // process, because the table is locked throughout.
+        {
             let mut table = self.instances.lock().map_err(|_| poisoned(self.family()))?;
-            let session = match table.entry(key) {
-                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-                // One lookup, and the start happens inside it: a second
-                // caller for the same key cannot race in and start a
-                // second process, because the table is locked throughout.
-                std::collections::btree_map::Entry::Vacant(e) => e.insert(self.start()?),
-            };
-            session.begin(call, args).map_err(|e| self.said(e))?
-        };
+            if let std::collections::btree_map::Entry::Vacant(e) = table.entry(key) {
+                e.insert(self.start(scope)?);
+            }
+        }
 
         let deadline = Instant::now() + Duration::from_millis(self.manifest.call_timeout_ms);
+        // The call's wire id, once it has gone out. It waits for the
+        // plugin to answer its hello, so a plugin never sees a guest's
+        // call before the scope that bounds it.
+        let mut sent: Option<u64> = None;
+        let mut args = args;
         loop {
             {
                 let mut table = self.instances.lock().map_err(|_| poisoned(self.family()))?;
                 // The instance can go while a call is outstanding: its
                 // owner died and `release` took it. That is not a hang and
                 // not a plugin failure, so it is said as what it is.
-                let Some(session) = table.get_mut(&key) else {
+                let Some(instance) = table.get_mut(&key) else {
                     return Err(CallError::new(format!(
                         "the plugin '{}' serving {key} was released while '{call}' was \
                          outstanding",
                         self.family()
                     )));
                 };
+                // Before the session is asked anything: a plugin that
+                // refused its scope may have exited since, and "it is
+                // gone" would hide the reason it went.
+                if let Greeting::Refused(why) = &instance.greeting {
+                    return Err(CallError::new(why.clone()));
+                }
+                // One step, and its failure held for a moment: a reply
+                // that landed ahead of the stream ending is still the
+                // answer, so what arrived is looked at before the failure
+                // is said.
+                let polled = instance.session.poll();
+                let greeted = match self.greeted(instance) {
+                    Ok(greeted) => greeted,
+                    Err(refusal) if matches!(instance.greeting, Greeting::Refused(_)) => {
+                        return Err(refusal)
+                    }
+                    Err(other) => return Err(polled.err().map_or(other, |e| self.said(e))),
+                };
+                if let Some(id) = sent {
+                    if let Ok(Some(reply)) = instance.session.take(id) {
+                        return relay(reply);
+                    }
+                }
                 // A failed session is terminal, and the failure is the
                 // answer: the plugin is gone, and saying so beats waiting
                 // out a deadline for a process that will never reply.
-                session.poll().map_err(|e| self.said(e))?;
-                if let Some(reply) = session.take(id).map_err(|e| self.said(e))? {
-                    return relay(reply);
+                polled.map_err(|e| self.said(e))?;
+                if greeted && sent.is_none() {
+                    sent = Some(
+                        instance
+                            .session
+                            .begin(call, args.take())
+                            .map_err(|e| self.said(e))?,
+                    );
+                    // Straight round again, with no yield: the call goes
+                    // out on this tick, as it did when it was begun before
+                    // the loop.
+                    continue;
                 }
                 if Instant::now() >= deadline {
+                    let Some(id) = sent else {
+                        // The hello is what was not answered. Terminal,
+                        // like a refusal: a plugin that will not take its
+                        // scope is not sent calls without one.
+                        let why = format!(
+                            "the plugin '{}' did not answer the scope it was handed within \
+                             {} ms (`call_timeout_ms`)",
+                            self.family(),
+                            self.manifest.call_timeout_ms
+                        );
+                        instance.greeting = Greeting::Refused(why.clone());
+                        return Err(CallError::timed_out(why));
+                    };
                     // Stop waiting, and make sure a late reply is not read
                     // as an answer to the next question.
-                    session.abandon(id);
+                    instance.session.abandon(id);
                     // `timed_out`, not `new`: this reaches the guest as
                     // `Status::Timeout` rather than `error`, because a
                     // caller deciding whether to retry or fall back to
@@ -296,7 +403,7 @@ impl Connector for PluginConnector {
             )];
         };
         match table.remove(caller) {
-            Some(session) => lost(self.family(), caller, session),
+            Some(instance) => lost(self.family(), caller, instance.session),
             None => Vec::new(),
         }
     }
@@ -312,7 +419,7 @@ impl Connector for PluginConnector {
         };
         std::mem::take(&mut *table)
             .into_iter()
-            .flat_map(|(key, session)| lost(self.family(), &key, session))
+            .flat_map(|(key, instance)| lost(self.family(), &key, instance.session))
             .collect()
     }
 }
@@ -357,7 +464,11 @@ fn process_is_unix_only(family: &str) -> String {
 
 impl PluginConnector {
     /// The transport match: the one place this file knows them apart.
-    fn start(&self) -> Result<Session<Box<dyn Channel + Send>>, CallError> {
+    ///
+    /// A plugin that takes a scope is sent it here, before the instance
+    /// is in the table, so there is no moment at which a guest's call
+    /// could be queued ahead of it.
+    fn start(&self, scope: Option<&Scope>) -> Result<Instance, CallError> {
         let channel: Box<dyn Channel + Send> = match self.manifest.transport {
             #[cfg(unix)]
             Transport::Process => Box::new(
@@ -376,7 +487,51 @@ impl PluginConnector {
             ),
             Transport::Tcp => return Err(CallError::new(tcp_has_no_address(self.family()))),
         };
-        Ok(Session::new(channel, self.manifest.max_inflight))
+        let mut session = Session::new(channel, self.manifest.max_inflight);
+        let greeting = match self.manifest.wiring {
+            Wiring::Own => Greeting::Sent(
+                session
+                    .begin(
+                        frame::HELLO_TARGET,
+                        Some(frame::hello(self.family(), scope.map(|s| &s.0))),
+                    )
+                    .map_err(|e| self.said(e))?,
+            ),
+            // No hello: the C host sends none, and a plugin that declared
+            // no wiring was written expecting none. `inherit` is refused a
+            // scope at load (`InheritedScope`), so it has none to be sent.
+            Wiring::None | Wiring::Inherit { .. } => Greeting::Done,
+        };
+        Ok(Instance { session, greeting })
+    }
+
+    /// Whether `instance` has taken its scope, looking once and never
+    /// waiting. A refusal is recorded and is this call's error.
+    fn greeted(&self, instance: &mut Instance) -> Result<bool, CallError> {
+        let id = match instance.greeting {
+            Greeting::Done => return Ok(true),
+            Greeting::Refused(ref why) => return Err(CallError::new(why.clone())),
+            Greeting::Sent(id) => id,
+        };
+        let Some(reply) = instance.session.take(id).map_err(|e| self.said(e))? else {
+            return Ok(false);
+        };
+        match reply.body {
+            ReplyBody::Ok { .. } => {
+                instance.greeting = Greeting::Done;
+                Ok(true)
+            }
+            ReplyBody::Err { error } => {
+                let why = format!(
+                    "the plugin '{}' refused the scope it was given: {}: {}",
+                    self.family(),
+                    error.code,
+                    error.message
+                );
+                instance.greeting = Greeting::Refused(why.clone());
+                Err(CallError::new(why))
+            }
+        }
     }
 
     /// The manifest's `exec`, which `new` has already established is there
@@ -441,6 +596,45 @@ fn relay(reply: Reply) -> CallResult {
             };
             let _ = kind;
             Err(CallError::new(format!("{}: {}", error.code, error.message)))
+        }
+    }
+}
+
+// depth: what a deployment may write as a plugin's scope
+
+/// `"takes": "own"`: any shape, or none. The plugin says what qualifies,
+/// in its answer to the hello.
+struct OwnScope;
+
+impl ScopeType for OwnScope {
+    fn describe(&self) -> &str {
+        "a scope of the plugin's own shape, which the plugin checks when it starts"
+    }
+    fn validate(&self, _scope: Option<&Scope>) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// `"takes": "inherit"`: the manifest parses, and the handover it asks
+/// for is not built, so a deployment that writes a scope for it is told
+/// so at load rather than having the scope silently dropped.
+struct InheritedScope {
+    from: String,
+    describe: String,
+}
+
+impl ScopeType for InheritedScope {
+    fn describe(&self) -> &str {
+        &self.describe
+    }
+    fn validate(&self, scope: Option<&Scope>) -> Result<(), String> {
+        match scope {
+            None => Ok(()),
+            Some(_) => Err(format!(
+                "its manifest asks to inherit '{}'s scope, and this host does not hand \
+                 one over yet; `\"takes\": \"own\"` is the wiring that is built",
+                self.from
+            )),
         }
     }
 }

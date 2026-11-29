@@ -134,24 +134,35 @@ impl<C: Channel> Session<C> {
     /// Does no work and reports no error once the session has failed; the
     /// failure reaches callers through [`Self::take`] and [`Self::begin`],
     /// which is where a caller can do something about it.
+    ///
+    /// All three halves run even when an earlier one failed. A plugin that
+    /// answered and then went away has still answered: the reply is in the
+    /// stream ahead of the close, and it is read and filed before the
+    /// failure is reported. Stopping at the first failure dropped it, so a
+    /// plugin's last words -- a refusal it exited on -- were replaced by
+    /// "the plugin is gone". The first failure is the one that sticks and
+    /// the one returned.
     pub fn poll(&mut self) -> Result<(), SessionError> {
         self.check_failed()?;
-        self.flush()?;
-        self.fill()?;
-        self.sort()
+        let flushed = self.flush();
+        let filled = self.fill();
+        let sorted = self.sort();
+        flushed.and(filled).and(sorted)
     }
 
     /// The reply for `id`, if it has landed. `None` is "not yet" — the
     /// caller polls again.
+    ///
+    /// A reply that landed is handed over even if the session has failed
+    /// since: it arrived before the failure and is a true answer. Only a
+    /// call with no reply hears about the failure.
     pub fn take(&mut self, id: u64) -> Result<Option<Reply>, SessionError> {
-        self.check_failed()?;
-        match self.ready.remove(&id) {
-            Some(reply) => {
-                self.live.remove(&id);
-                Ok(Some(reply))
-            }
-            None => Ok(None),
+        if let Some(reply) = self.ready.remove(&id) {
+            self.live.remove(&id);
+            return Ok(Some(reply));
         }
+        self.check_failed()?;
+        Ok(None)
     }
 
     /// Stop waiting for `id`. Its reply, if it ever comes, is dropped
@@ -539,6 +550,29 @@ mod tests {
         assert!(s.poll().is_err(), "and it stays caught");
         assert!(s.begin("echo/say", None).is_err(), "no new calls");
         assert!(s.take(1).is_err(), "and no pending ones complete");
+    }
+
+    /// A plugin that answers and then goes away has still answered. The
+    /// reply sits in the stream ahead of the close, and reporting the
+    /// close without reading it replaced a plugin's last words with "the
+    /// plugin is gone".
+    #[test]
+    fn an_answer_ahead_of_the_close_is_still_delivered() {
+        let mut s = Session::new(Loopback::new(), 0);
+        let id = s.begin("echo/say", None).unwrap();
+        s.poll().unwrap();
+        answer_all(&mut s, rmpv::Value::from("last words"));
+        s.channel.broken = Some(ChannelError::Closed);
+
+        assert!(s.poll().is_err(), "the close is reported");
+        let reply = s.take(id).unwrap().expect("the answer ahead of it is kept");
+        assert_eq!(
+            reply.body,
+            ReplyBody::Ok {
+                value: rmpv::Value::from("last words")
+            }
+        );
+        assert!(s.take(id).is_err(), "and it is handed over once");
     }
 
     #[test]
