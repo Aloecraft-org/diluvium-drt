@@ -33,7 +33,7 @@ Underneath it the embedded core moves from 0.15.1 to
 
 ### Connectors
 
-- `full`: `time`, `fs`, `crypto`, `aloecrypt`, `sql`, `ssh`, `rest`, `ssmtp`, `ldap`, `exec`, `data`, `socket`, `ws`, `net`, `kv`, `listen`
+- `full`: `time`, `fs`, `crypto`, `aloecrypt`, `sql`, `ssh`, `rest`, `ssmtp`, `ldap`, `xmpp`, `exec`, `data`, `socket`, `ws`, `net`, `kv`, `listen`
 - `slim`: `time`, `fs`, `crypto`, `aloecrypt`, `listen`
 - `wasi`: `time`, `fs`, `crypto`, `aloecrypt`, `sql`, `listen`
 - `web`: `time`, `fs`, `crypto`, `aloecrypt`

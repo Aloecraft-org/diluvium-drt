@@ -1,0 +1,10 @@
+{
+  "name": "38-chat-over-xmpp",
+  "teaches": "The xmpp connector's scope holds the account, its password and whom it may write to, so a program chats as one account without holding the password. A session is a handle: connect, send, recv, presence, close.",
+  "cmd": "./demo.sh",
+  "needs_network": false,
+  "needs_build": "full",
+  "normalise": [
+    "s|id='drt-[0-9a-f]*'|id='<minted by the host>'|"
+  ]
+}

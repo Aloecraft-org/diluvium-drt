@@ -93,6 +93,7 @@ drt-connector-aloecrypt = { workspace = true, optional = true }
 drt-connector-rest = { workspace = true, optional = true }
 drt-connector-ssmtp = { workspace = true, optional = true }
 drt-connector-ldap = { workspace = true, optional = true }
+drt-connector-xmpp = { workspace = true, optional = true }
 drt-connector-exec = { workspace = true, optional = true }
 drt-plugin = { workspace = true, optional = true }
 drt-connector-socket = { workspace = true, optional = true }
@@ -168,7 +169,7 @@ libc = "0.2"
 # connector is its own gate so a profile is a feature list, not a fork.
 default = ["slim"]
 slim = ["connector-time", "connector-fs", "connector-crypto", "connector-aloecrypt", "listen", "cli"]
-full = ["slim", "aloelite", "connector-ssh", "connector-sql", "connector-rest", "connector-ssmtp", "connector-ldap", "connector-exec", "connector-socket", "connector-ws", "connector-net", "connector-kv", "connector-data", "bridge", "tunnel", "relay", "stun", "netcheck", "turn", "wireguard", "webrtc", "numeric", "sshd", "p2p"]
+full = ["slim", "aloelite", "connector-ssh", "connector-sql", "connector-rest", "connector-ssmtp", "connector-ldap", "connector-xmpp", "connector-exec", "connector-socket", "connector-ws", "connector-net", "connector-kv", "connector-data", "bridge", "tunnel", "relay", "stun", "netcheck", "turn", "wireguard", "webrtc", "numeric", "sshd", "p2p"]
 # The portable build (doc/Wasm.md D2): what `drt` carries on
 # wasm32-wasip2, under wasmtime. Every connector here compiles for that
 # target with no source change and is exercised by the examples gate
@@ -253,6 +254,11 @@ connector-ssmtp = ["dep:drt-connector-ssmtp", "runtime"]
 # scope holds the server, the subtree and the service password, so a
 # program checks a login without ever holding the service credential.
 connector-ldap = ["dep:drt-connector-ldap", "runtime"]
+# Chat: `host:xmpp/connect`, `send`, `presence`, `recv`, `close`. `full`
+# only, for rest's reason -- it links a TLS stack -- and on ssmtp's
+# argument: the scope holds the account and its password and whom it may
+# write to, so a program chats as one account without holding the password.
+connector-xmpp = ["dep:drt-connector-xmpp", "runtime"]
 # Local exec: `host:exec/run`, the honest escape hatch, the contract
 # `dhost_exec.c` fixes. `full` only, and not for a dependency -- it links
 # nothing -- but because SPEC.md §3's slim profile is "run a script,
