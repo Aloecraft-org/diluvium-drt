@@ -99,8 +99,10 @@ pass, unless `DRT_TEST_REQUIRE_SSH=1` is set, which CI sets.
   placed by technoproj) governs them. The declared surfaces are
   `README.md` and `examples/`, set in `.technoproj`; every prose file
   outside `.claude/` counts as documentation under that rule.
-- **Pull requests.** Changes reach `main` through pull requests, never
-  a direct push outside the self-merge lane in
+- **Pull requests.** A thread's pull request targets `dev`, the
+  integration branch, and `dev` reaches `main` as one pull request the
+  owner merges (`.claude/rules/integration.md`). Nothing reaches `main`
+  by a direct push outside the self-merge lane in
   `doc/lockstep/authority.yaml`.
 - **Release machinery.** `doc/Release.md` is the procedure. Dev builds
   are `v<version>-dev.<n>`, allocated by `script/dev-tag.sh`, never
