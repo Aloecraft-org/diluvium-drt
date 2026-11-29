@@ -10,11 +10,13 @@ tiers:
     - spawn subagents within limits
     - in a batch, branch a step from an earlier unmerged step of the
       same batch (operating.md, Batches)
-    - turn on auto-merge, with a merge commit, for this repo's own pull
-      request; GitHub merges it only once every check the ruleset on
-      main requires passes, owner-paths among them
+    - put this repo's own pull request into dev into dev's merge queue
+      (auto-merge, merge commit) once its checks pass, unless it changes
+      an owner path below; and merge main into dev
+      (.claude/rules/integration.md)
   approve_first:
-    - merge to main, except inside self_merge or by auto-merge (autonomous)
+    - merge to main, except inside self_merge; dev reaches main only
+      through a pull request the owner merges
     - any change to .claude/CLAUDE.md, .claude/rules/, authority.yaml or goal.md
     - any write outside this repo
     - any message to a person other than the owner
@@ -24,8 +26,9 @@ tiers:
     - new credentials or wider scope
     - reading untrusted input
   never:
-    - add the owner-ok label, or merge or turn on auto-merge for a pull
-      request the owner-paths check fails
+    - merge, or turn on auto-merge for, a pull request into main
+    - put a pull request that changes an owner path into dev's merge
+      queue; it targets main and waits for the owner
     - manufactured reviews, mentions, testimonials or accounts
     - presenting as a human
     - deleting or exporting customer data
@@ -49,6 +52,17 @@ self_merge:
       a pull request
     - commit message starts with "self-merge:"
     - the run's log entry names each self-merge commit
+
+# Owner paths: a pull request that changes any of these targets main,
+# and only the owner merges it. The owner's merge is the gate; no CI
+# check stands in for it.
+owner_paths:
+  - doc/lockstep/
+  - .claude/CLAUDE.md
+  - .claude/rules/
+  - .github/
+  - .technoproj
+  - GUARANTEES.md
 
 # Write lanes granted so far. Added by the owner only, one at a time.
 lanes: []
