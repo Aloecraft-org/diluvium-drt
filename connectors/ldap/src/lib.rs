@@ -671,6 +671,12 @@ async fn run_search(
             truncated = true;
             break;
         }
+        // A search result reference (a referral object, Active Directory's
+        // other naming contexts) or an intermediate message is not an
+        // entry, and `construct` panics on one. Referrals are not followed.
+        if entry.is_ref() || entry.is_intermediate() {
+            continue;
+        }
         entries.push(SearchEntry::construct(entry));
     }
     if !truncated {
