@@ -92,6 +92,7 @@ const PROFILE_FULL: &[&str] = &[
     "netcheck",
     "numeric",
     "p2p",
+    "plugins",
     "relay",
     "runtime",
     "sshd",
@@ -490,11 +491,6 @@ pub(crate) fn enabled_features() -> Vec<&'static str> {
     feature!("netcheck");
     feature!("numeric");
     feature!("p2p");
-    // Probed and reportable, and in no named profile yet: the plugin
-    // channel is built and reachable from a config, and the segments that
-    // make it worth shipping (`doc/Plan-0.7.0.md` §7) are not all in. A
-    // build that turns it on says so in `buildinfo`; `full` does not turn
-    // it on for anyone by accident.
     feature!("plugins");
     feature!("relay");
     feature!("runtime");

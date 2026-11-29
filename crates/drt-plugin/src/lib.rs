@@ -10,6 +10,9 @@
 //! - [`session`] — many calls over one stream, polled and never blocking.
 //! - [`connector`] — a plugin behind the `Connector` trait, which is the
 //!   point of all of it: a guest cannot tell a plugin from a builtin.
+//! - [`plugin`] — the other end: what a plugin's own `main` calls to
+//!   obtain the stream and answer calls. Native only, as the transports
+//!   that start a program are.
 //! - [`process`] — the unix transport: fork, exec, and keep fd 3. A
 //!   platform-bound module, `cfg(unix)`.
 //! - [`tcp`] — the dialed transport: `process` minus the fork
@@ -49,6 +52,11 @@ pub mod channel;
 pub mod connector;
 pub mod frame;
 pub mod manifest;
+/// The plugin's side: obtain the stream the host offered, answer calls.
+///
+/// Native only, for `spawn`'s reason: both ways in are a started program's.
+#[cfg(any(unix, windows))]
+pub mod plugin;
 #[cfg(unix)]
 pub mod process;
 pub mod session;

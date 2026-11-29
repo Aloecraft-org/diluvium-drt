@@ -21,7 +21,8 @@
 //! `doc/Plugins.md` §4.1 claims "a plugin written for fd 3 becomes a `tcp`
 //! or `spawn` plugin by changing where it reads and writes and nothing
 //! else". `serve` below is that claim: one function, generic over
-//! `Read + Write`, and the two ways in are the only code that differs.
+//! `Read + Write`, and the two ways in are `drt_plugin::plugin::connect`,
+//! the same call any plugin makes.
 //!
 //! **The `target` match** in `answer`:
 //!
@@ -57,65 +58,19 @@ use drt_plugin::frame::{
 };
 
 fn main() {
-    match std::env::args().position(|a| a == drt_plugin::spawn::DIAL_FLAG) {
-        // The `spawn` transport: dial back, prove who we are, serve.
-        Some(flag_at) => {
-            let addr = std::env::args().nth(flag_at + 1).unwrap_or_else(|| {
-                panic!(
-                    "{} was given without an address",
-                    drt_plugin::spawn::DIAL_FLAG
-                )
-            });
-            let secret = std::env::var(drt_plugin::spawn::SECRET_ENV).unwrap_or_else(|_| {
-                panic!(
-                    "the host dialed this plugin but set no {}",
-                    drt_plugin::spawn::SECRET_ENV
-                )
-            });
-            let mut stream = std::net::TcpStream::connect(&addr)
-                .unwrap_or_else(|e| panic!("the plugin could not dial {addr}: {e}"));
-            // The secret first, raw, before any frame: the host reads
-            // exactly this many bytes and will not look at a frame until
-            // it matches.
-            stream
-                .write_all(secret.as_bytes())
-                .unwrap_or_else(|e| panic!("the plugin could not present its secret: {e}"));
-            stream
-                .flush()
-                .unwrap_or_else(|e| panic!("the plugin could not present its secret: {e}"));
-            serve(&mut stream);
-        }
-        // The `process` transport: fd 3 is already the channel.
-        None => serve(&mut from_fd_three()),
-    }
-}
-
-/// The channel the `process` transport put on fd 3 before exec; see
-/// `process::PLUGIN_FD`.
-#[cfg(unix)]
-fn from_fd_three() -> std::fs::File {
-    use std::os::unix::io::FromRawFd;
-    // SAFETY: the host `dup2`'d the plugin's end of a socketpair onto fd 3
-    // before exec, and nothing else in this process owns it.
-    unsafe { std::fs::File::from_raw_fd(3) }
-}
-
-/// There is no fd 3 off unix, so a host that started this fixture without
-/// telling it where to dial has made a mistake worth naming.
-#[cfg(not(unix))]
-fn from_fd_three() -> std::fs::File {
-    panic!(
-        "this plugin was started with no {}, and there is no fd 3 on this platform \
-         to fall back to",
-        drt_plugin::spawn::DIAL_FLAG
-    );
+    // Either way in, obtained the way any plugin obtains it. Only the loop
+    // below is the fixture's own, because it misbehaves on request and
+    // `plugin::serve` will not.
+    let mut stream = drt_plugin::plugin::connect()
+        .unwrap_or_else(|e| panic!("the fixture could not reach its host: {e}"));
+    serve(&mut stream);
 }
 
 /// Serve frames over whatever stream the caller obtained.
 ///
 /// The one function both transports share, and the point of the fixture:
 /// nothing below this line knows how the bytes arrive.
-fn serve<C: Read + Write>(channel: &mut C) {
+fn serve<C: Read + Write + ?Sized>(channel: &mut C) {
     let mut pending = Vec::new();
     let mut chunk = [0u8; 4096];
 
@@ -143,7 +98,7 @@ fn decode(buf: &[u8]) -> Option<(Request, usize)> {
 }
 
 /// Answer one call. `false` means stop serving.
-fn answer<C: Read + Write>(channel: &mut C, request: Request) -> bool {
+fn answer<C: Read + Write + ?Sized>(channel: &mut C, request: Request) -> bool {
     let body = match request.target.as_str() {
         "echo/say" => ReplyBody::Ok {
             value: request.args.unwrap_or(rmpv::Value::Nil),

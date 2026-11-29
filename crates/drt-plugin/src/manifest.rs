@@ -347,7 +347,10 @@ impl Manifest {
                 .exec
                 .as_deref()
                 .ok_or(ManifestError::ProcessWithoutExec)?;
-            if !exec.starts_with('/') {
+            // A leading `/` as before, or the platform's own idea of
+            // absolute, which on Windows is a drive path. The first alone
+            // refused every `C:\...`, so no plugin could be wired there.
+            if !exec.starts_with('/') && !std::path::Path::new(exec).is_absolute() {
                 return Err(ManifestError::ExecNotAbsolute(exec.to_string()));
             }
         }

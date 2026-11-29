@@ -8,6 +8,8 @@
 //!   the buffer does not hold a whole one yet.
 //! - [`next_wire_id`] — the next id, host-global (see below).
 //! - [`Request`], [`Reply`], [`ReplyBody`], [`PluginError`] — the frames.
+//! - [`PluginError::failed`], [`PluginError::declined`] — the two errors a
+//!   plugin may say, by who is at fault.
 //!
 //! Configurable values:
 //! - [`PROTOCOL_VERSION`] — the `version` field every frame carries.
@@ -98,6 +100,27 @@ pub struct PluginError {
     pub class: ErrorClass,
     pub code: String,
     pub message: String,
+}
+
+impl PluginError {
+    /// The plugin ran and the operation failed on its own terms.
+    pub fn failed(code: impl Into<String>, message: impl Into<String>) -> Self {
+        PluginError {
+            class: ErrorClass::Plugin,
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+
+    /// The plugin declines: a target it does not serve, or one its own
+    /// scope forbids. Never a statement about the guest's caps.
+    pub fn declined(code: impl Into<String>, message: impl Into<String>) -> Self {
+        PluginError {
+            class: ErrorClass::Capability,
+            code: code.into(),
+            message: message.into(),
+        }
+    }
 }
 
 /// Who is at fault, in the plugin's own words.
