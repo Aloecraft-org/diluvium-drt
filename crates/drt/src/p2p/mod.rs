@@ -192,7 +192,7 @@ pub struct Args {
     /// ends with it, as with `ssh -L … host cmd`. For a client with no
     /// ProxyCommand: drt p2p <peer> -p 13389 -- xfreerdp
     /// /v:localhost:13389. Needs a -p <local>; the command's stdio is its
-    /// own. Command line only, not a key of the p2p block.
+    /// own. Command line only, not a key of the `commands.p2p` block.
     #[arg(last = true, value_name = "COMMAND")]
     pub command: Vec<String>,
 }
@@ -899,9 +899,9 @@ pub fn run(args: &Args, config: &RootConfig) -> Result<u8, String> {
 
 // depth: `drt tunnel`, as this verb takes it (§9)
 
-/// A `tunnel` block as the `p2p` block it means, with one warning per key
-/// naming its replacement. `listen`, the WebSocket to TCP bridge, is
-/// `listen_ws` with `host` and `forward`.
+/// A `tunnel` block as the `commands.p2p` block it means, with one warning
+/// per key naming its replacement. `listen`, the WebSocket to TCP bridge,
+/// is `listen_ws` with `host` and `forward`.
 pub fn from_tunnel_block(t: &TunnelConfig) -> Result<(P2pConfig, Vec<String>), String> {
     let mut block = P2pConfig::default();
     let mut warnings =

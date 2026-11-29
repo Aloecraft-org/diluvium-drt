@@ -372,8 +372,9 @@ pub enum Command {
     /// server. With no --relay and no --fallback, no machine other than
     /// the two ends carries a byte of the session; when no such path
     /// exists, this fails and says so. Every flag is also a key of the
-    /// `p2p` block in --config. A command after -- runs once a call's -p
-    /// ports are bound, and the call ends when it exits, with its status.
+    /// `commands.p2p` block in --config. A command after -- runs once a
+    /// call's -p ports are bound, and the call ends when it exits, with
+    /// its status.
     // Boxed: with topics and kv its flags are the largest variant by far,
     // and every other command would carry that size.
     #[cfg(feature = "p2p")]
@@ -399,7 +400,7 @@ pub enum Command {
     /// With `rtc:` in place of the URL: `drt p2p <peer> -p :<to>`.
     ///
     /// Every flag is also a key of the `tunnel` block in --config, read as
-    /// the `p2p` block for one release with a warning per key.
+    /// the `commands.p2p` block for one release with a warning per key.
     #[cfg(feature = "tunnel")]
     Tunnel {
         /// The wss:// or ws:// URL to bridge stdio to, or `rtc:` and a

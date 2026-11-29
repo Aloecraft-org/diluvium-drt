@@ -71,12 +71,12 @@ That installs the latest stable release, verified against its
 on your PATH, `get` drops the verified binary in the current directory.
 
 ```sh
-sh start-drt.sh --version v0.7.0     # install a release (-r, --release)
+sh start-drt.sh --version v0.8.0     # install a release (-r, --release)
 sh start-drt.sh get                  # download only
 sh start-drt.sh list                 # list-all adds candidates and dev builds
 sh start-drt.sh check                # what is installed, and which is in use
-sh start-drt.sh use v0.7.0           # switch between installed releases
-sh start-drt.sh remove v0.7.0        # or every release, with no version
+sh start-drt.sh use v0.8.0           # switch between installed releases
+sh start-drt.sh remove v0.8.0        # or every release, with no version
 sh start-drt.sh --help               # the rest; piped: curl … | sh -s -- --help
 ```
 
@@ -85,14 +85,14 @@ Every copy takes every command, so one alias covers all of it:
 ```sh
 alias get-drt='curl -fsSL https://diluvium.aloecraft.org/get | sh -s --'
 get-drt                    # the latest drt, here
-get-drt install v0.7.0     # or list, check, use, remove
+get-drt install v0.8.0     # or list, check, use, remove
 ```
 
 On Windows, the same script in PowerShell, with the same commands:
 
 ```powershell
 irm https://software.aloecraft.org/releases/diluvium-drt/latest/start-drt.ps1 | iex
-& ([scriptblock]::Create((irm https://software.aloecraft.org/releases/diluvium-drt/latest/get-drt.ps1))) install v0.7.0
+& ([scriptblock]::Create((irm https://software.aloecraft.org/releases/diluvium-drt/latest/get-drt.ps1))) install v0.8.0
 ```
 
 Releases live side by side under `<prefix>/share/drt/versions/`, with
