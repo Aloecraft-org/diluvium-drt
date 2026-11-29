@@ -233,6 +233,18 @@ fn hmac256(key: &[u8], msg: &[u8]) -> Vec<u8> {
 // RFC 8037, and a standard library reading what this host writes
 // ---------------------------------------------------------------------------
 
+/// A key name is the guest's, and an error quotes its first 64 bytes. A
+/// name whose 64th byte falls inside a character is refused like any
+/// unknown name; the quote is cut on a boundary and nothing panics.
+#[test]
+fn a_name_cut_inside_a_character_is_refused_not_a_panic() {
+    let c = CryptoConnector::new();
+    let name = format!("{}\u{e9}", "a".repeat(63));
+    let err = public_key(&c, &scope(), &name).unwrap_err();
+    assert!(err.contains(&"a".repeat(63)), "{err}");
+    assert!(!err.contains('\u{e9}'), "{err}");
+}
+
 /// Appendix A.1's key, configured as PKCS#8, answers Appendix A.2's public
 /// key, and A.4's published signature verifies under the `x` this host
 /// answered: the JWK is the RFC's key, not one that merely round-trips.

@@ -711,6 +711,17 @@ fn as_str(value: &rmpv::Value) -> Option<&str> {
     }
 }
 
+/// A caller's key or label name as an error may quote it: at most 64
+/// bytes, cut on a character boundary. The name is the guest's, so a cut
+/// in the middle of a character must not be a slice the host panics on.
+fn short(name: &str) -> &str {
+    let mut end = name.len().min(64);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
+}
+
 fn field<'a>(args: Option<&'a rmpv::Value>, name: &str) -> Option<&'a rmpv::Value> {
     match args? {
         rmpv::Value::Map(entries) => entries
@@ -1066,7 +1077,7 @@ fn do_hmac(
                             "this deployment configures no secret named '{}' \
                              (config.connectors.crypto.secrets), and this caller \
                              derived no label by that name (crypto/derive)",
-                            &name[..name.len().min(64)]
+                            short(name)
                         )))
                     }
                 },
@@ -1221,7 +1232,7 @@ fn do_jwt_sign(
                      (config.connectors.crypto.secrets); those bytes are shared with a peer \
                      and cannot back a token this host trusts — derive a label (crypto/derive) \
                      and name that instead",
-                    &name[..name.len().min(64)]
+                    short(name)
                 )));
             }
             match named_jwt_key(c, keys, caller, name) {
@@ -1232,7 +1243,7 @@ fn do_jwt_sign(
                         "crypto/jwt_sign: this caller derived no label named '{}' (crypto/derive), \
                          and this deployment configures no signing key by that name \
                          (config.connectors.crypto.signing_keys)",
-                        &name[..name.len().min(64)]
+                        short(name)
                     )))
                 }
             }
@@ -1509,7 +1520,7 @@ fn do_public_key(
              or a configured signing key (crypto.signing_keys)",
         )
     })?;
-    let shown = &name[..name.len().min(64)];
+    let shown = short(name);
     match &named_jwt_key(c, keys, caller, name) {
         Some(JwtKey::EdDsa(k)) => Ok(map(vec![
             ("kty", "OKP".into()),
@@ -1627,13 +1638,13 @@ fn do_derive(
                 "crypto/derive: '{}' is outside this instance's host:crypto/derive grant, \
                  which names no labels; a derive grant needs a scope of label patterns \
                  (\"room:2\", or \"room:*\")",
-                &label[..label.len().min(64)]
+                short(label)
             )
         } else {
             format!(
                 "crypto/derive: '{}' is outside this instance's host:crypto/derive grant, \
                  which allows: {}",
-                &label[..label.len().min(64)],
+                short(label),
                 patterns.join(", ")
             )
         }));
@@ -1644,7 +1655,7 @@ fn do_derive(
         return Err(CallError::new(format!(
             "crypto/derive: '{}' is already a configured secret \
              (config.connectors.crypto.secrets); a derived label may not shadow one",
-            &label[..label.len().min(64)]
+            short(label)
         )));
     }
     // Nor a configured signing key, for the same reason, found the same way.
@@ -1652,7 +1663,7 @@ fn do_derive(
         return Err(CallError::new(format!(
             "crypto/derive: '{}' is already a configured signing key \
              (config.connectors.crypto.signing_keys); a derived label may not shadow one",
-            &label[..label.len().min(64)]
+            short(label)
         )));
     }
     // Which JWT key the label carries. The choice is the label's, made
@@ -1689,7 +1700,7 @@ fn do_derive(
         return Err(CallError::new(format!(
             "crypto/derive: '{}' is already derived here with alg '{held}', not '{asked}'; \
              one label carries one JWT key, so name another label",
-            &label[..label.len().min(64)]
+            short(label)
         )));
     }
     // Nothing comes back. That is the point.
@@ -1841,7 +1852,7 @@ fn totp_seed(
             }
         ))
     })?;
-    let shown = &name[..name.len().min(64)];
+    let shown = short(name);
     if let Some((_, bytes)) = keys.secrets.iter().find(|(n, _)| n == name) {
         if enrolling {
             return Err(CallError::new(format!(
