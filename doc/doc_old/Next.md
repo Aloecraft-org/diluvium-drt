@@ -393,10 +393,11 @@ scope that already exists:**
 
 **The scope's, never the guest's:**
 
-- **`Reply-To`**. It is where answers go, which is the forgery `from` being
-  scope-only exists to prevent: a program that could set it sends mail
-  from the deployment's address with replies diverted to any address it
-  likes. An operator-side `reply_to` in the scope, beside `from`.
+- **`Reply-To`**. Built: `reply_to` in the scope, beside `from`, checked
+  at startup, and a call that names one is refused. It is where answers
+  go, which is the forgery `from` being scope-only exists to prevent: a
+  program that could set it sends mail from the deployment's address with
+  replies diverted to any address it likes.
 
 **Not a free-form `headers` map**, whatever the denylist. A list of names
 a guest may not set is a list that is one RFC behind; the named-argument

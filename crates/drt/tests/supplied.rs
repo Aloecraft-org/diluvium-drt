@@ -20,7 +20,20 @@ use drt_connector::mock::MockConnector;
 /// backing may not shadow. The list `wire_connectors_with`'s match answers
 /// to, less `net`, whose transport is the host's (the last test).
 const BUILTINS: &[&str] = &[
-    "time", "fs", "sql", "crypto", "data", "ssh", "rest", "ssmtp", "ldap", "exec", "socket", "ws",
+    "time",
+    "fs",
+    "sql",
+    "crypto",
+    "aloecrypt",
+    "data",
+    "ssh",
+    "rest",
+    "ssmtp",
+    "ldap",
+    "xmpp",
+    "exec",
+    "socket",
+    "ws",
     "kv",
 ];
 

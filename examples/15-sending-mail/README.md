@@ -77,6 +77,11 @@ A scope naming a user with `starttls` off is refused **at startup**. `AUTH
 PLAIN` is base64, not encryption, and a deployment that would put a password
 on the wire should find out at boot rather than at 3am.
 
+When nobody reads `from`'s inbox, add `"reply_to": "Name <someone@…>"`
+beside it. Answers then go there, and the sender stays the one address the
+relay signs for. A program cannot set it, for the reason it cannot set
+`From`.
+
 `from` must be an address the relay will carry — for SES, one it has
 verified. This is discofetch's `deploy/mail/` arrangement with the daemon
 removed: the same relay, the same options, reached from inside the program

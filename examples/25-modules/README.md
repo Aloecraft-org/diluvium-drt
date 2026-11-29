@@ -50,5 +50,5 @@ with that node's caps — there is no grant for "may require", because there is
 nothing to grant. A hostcall the node does not hold is refused inside a module
 exactly as it is refused in the entry.
 
-`doc/Modules.md` is the mechanism, including why this is not
+`doc/doc_old/Modules.md` is the mechanism, including why this is not
 `package.preload` and what a `.dluac` would need first.

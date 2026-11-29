@@ -1,0 +1,175 @@
+parsed to:
+RootConfig {
+    root: InstanceConfig {
+        program: Some(
+            Path(
+                "<corpus>/app.dlua",
+            ),
+        ),
+        caps: [
+            Grant {
+                effect: Grant,
+                capability: "host:xmpp/*",
+                scope: None,
+            },
+        ],
+        budget: Budget {
+            instructions: None,
+            memory_kb: None,
+        },
+        numeric: Numeric {
+            max_elements: None,
+            max_tier: None,
+        },
+    },
+    defaults: DefaultConfig {
+        stun: [],
+        extra_roots: [],
+    },
+    commands: CommandsConfig {
+        p2p: None,
+    },
+    connectors: {
+        "xmpp": ConnectorWiring {
+            backing: None,
+            scope: Some(
+                Scope(
+                    Map(
+                        [
+                            (
+                                String(
+                                    Utf8String {
+                                        s: Ok(
+                                            "jid",
+                                        ),
+                                    },
+                                ),
+                                String(
+                                    Utf8String {
+                                        s: Ok(
+                                            "bot@localhost",
+                                        ),
+                                    },
+                                ),
+                            ),
+                            (
+                                String(
+                                    Utf8String {
+                                        s: Ok(
+                                            "password",
+                                        ),
+                                    },
+                                ),
+                                Map(
+                                    [
+                                        (
+                                            String(
+                                                Utf8String {
+                                                    s: Ok(
+                                                        "env",
+                                                    ),
+                                                },
+                                            ),
+                                            String(
+                                                Utf8String {
+                                                    s: Ok(
+                                                        "XMPP_PASSWORD",
+                                                    ),
+                                                },
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ),
+                            (
+                                String(
+                                    Utf8String {
+                                        s: Ok(
+                                            "host",
+                                        ),
+                                    },
+                                ),
+                                String(
+                                    Utf8String {
+                                        s: Ok(
+                                            "127.0.0.1",
+                                        ),
+                                    },
+                                ),
+                            ),
+                            (
+                                String(
+                                    Utf8String {
+                                        s: Ok(
+                                            "port",
+                                        ),
+                                    },
+                                ),
+                                Integer(
+                                    PosInt(
+                                        5222,
+                                    ),
+                                ),
+                            ),
+                            (
+                                String(
+                                    Utf8String {
+                                        s: Ok(
+                                            "tls",
+                                        ),
+                                    },
+                                ),
+                                String(
+                                    Utf8String {
+                                        s: Ok(
+                                            "none",
+                                        ),
+                                    },
+                                ),
+                            ),
+                            (
+                                String(
+                                    Utf8String {
+                                        s: Ok(
+                                            "allow",
+                                        ),
+                                    },
+                                ),
+                                Array(
+                                    [
+                                        String(
+                                            Utf8String {
+                                                s: Ok(
+                                                    "@localhost",
+                                                ),
+                                            },
+                                        ),
+                                    ],
+                                ),
+                            ),
+                        ],
+                    ),
+                ),
+            ),
+        },
+    },
+    plugins: {},
+    listeners: [],
+    residency: None,
+    relay: None,
+    stun: None,
+    bridge: None,
+    turn: None,
+    wireguard: None,
+    tunnel: None,
+    p2p: None,
+    netcheck: None,
+    webrtc: None,
+    identity: Identity {
+        host_key_path: None,
+    },
+    principals: [],
+    dlua_dir: None,
+    entry: None,
+    args: {},
+}

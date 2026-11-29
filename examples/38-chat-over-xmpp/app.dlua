@@ -1,0 +1,34 @@
+-- Chat over XMPP. `deploy.json` wires the xmpp connector to one account
+-- and says whom it may write to; this file never names the server or the
+-- password.
+--
+--   ./demo.sh
+
+local s = host.call("xmpp/connect", { resource = "demo" })
+print("logged in as " .. s.jid)
+
+host.call("xmpp/send", { handle = s.handle, to = "echo@localhost",
+    body = "hello, <echo> & friends" })
+
+-- recv waits until something arrives: here, presence and then the echo.
+-- example: omits the loop a long-running bot keeps, and `wake`, which lets
+-- it hibernate between messages instead of waiting in recv.
+local seen = 0
+while seen < 2 do
+    for _, e in ipairs(host.call("xmpp/recv", { handle = s.handle }).events) do
+        seen = seen + 1
+        if e.kind == "message" then
+            print(string.format("message from %s: %s", e.from, e.body))
+        else
+            print(string.format("presence from %s: %s %s", e.from, e.type, e.show or ""))
+        end
+    end
+end
+
+-- The scope allows @localhost. Anyone else is refused before it is sent.
+local _, status, detail = host.try("xmpp/send", { handle = s.handle,
+    to = "someone@elsewhere.example", body = "x" })
+print("someone@elsewhere.example: " .. status .. ": " .. detail)
+
+host.call("xmpp/presence", { handle = s.handle, show = "away", status = "done" })
+host.call("xmpp/close", { handle = s.handle })

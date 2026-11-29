@@ -24,7 +24,7 @@ ssh -o ProxyCommand="drt p2p host.record.json" user@host
 itself, it runs that command and speaks SSH over its stdin and stdout. `drt
 p2p` with a peer is exactly that shape — stdio in, a direct WebRTC session
 out — so ssh never learns it is not holding a socket, and no machine other
-than the two ends carries a byte (`doc/P2P.md`).
+than the two ends carries a byte (`doc/doc_old/P2P.md`).
 
 ## The far end has no address at all
 

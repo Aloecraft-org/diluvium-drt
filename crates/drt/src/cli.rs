@@ -84,6 +84,7 @@ const PROFILE_FULL: &[&str] = &[
     "connector-ssmtp",
     "connector-time",
     "connector-ws",
+    "connector-xmpp",
     "listen",
     "netcheck",
     "numeric",
@@ -366,19 +367,20 @@ pub enum Command {
     /// program gets.
     #[cfg(feature = "connector-ldap")]
     Ldap(crate::ldap::Args),
-    /// Peer-to-peer sessions (doc/P2P.md): call a peer, park at a
+    /// Peer-to-peer sessions (doc/doc_old/P2P.md): call a peer, park at a
     /// signalling server, listen on a UDP port, or be the signalling
     /// server. With no --relay and no --fallback, no machine other than
     /// the two ends carries a byte of the session; when no such path
     /// exists, this fails and says so. Every flag is also a key of the
-    /// `p2p` block in --config. A command after -- runs once a call's -p
-    /// ports are bound, and the call ends when it exits, with its status.
+    /// `commands.p2p` block in --config. A command after -- runs once a
+    /// call's -p ports are bound, and the call ends when it exits, with
+    /// its status.
     // Boxed: with topics and kv its flags are the largest variant by far,
     // and every other command would carry that size.
     #[cfg(feature = "p2p")]
     P2p(Box<crate::p2p::Args>),
     /// The key-value store a signalling server keeps (`drt p2p --match
-    /// <port> --kv <dir>`, doc/DRT-Signalling.md §10): get, put, rm, ls
+    /// <port> --kv <dir>`, doc/doc_old/DRT-Signalling.md §10): get, put, rm, ls
     /// and watch a key at drt://host[:port]/v1/<topic>/kv/<key>. Values are
     /// UTF-8 text up to 16 KiB; every key has a version, and --if-version
     /// makes a write compare-and-set.
@@ -393,12 +395,12 @@ pub enum Command {
     /// carrier. With a URL and --local: serve a local port instead, one
     /// fresh leg per accepted connection. With --listen/--to: accept
     /// WebSocket connections and bridge each to a TCP target, in front of
-    /// any sshd; this mode is not a peer and stays here until the `relay`
-    /// block takes it. With --park/--to: the device side of the relay.
+    /// any sshd; this runs as `drt p2p --listen-ws <port> --host <ip>
+    /// --forward <to>`. With --park/--to: the device side of the relay.
     /// With `rtc:` in place of the URL: `drt p2p <peer> -p :<to>`.
     ///
     /// Every flag is also a key of the `tunnel` block in --config, read as
-    /// the `p2p` block for one release with a warning per key.
+    /// the `commands.p2p` block for one release with a warning per key.
     #[cfg(feature = "tunnel")]
     Tunnel {
         /// The wss:// or ws:// URL to bridge stdio to, or `rtc:` and a
@@ -585,6 +587,7 @@ pub enum Command {
         feature = "connector-rest",
         feature = "connector-ssmtp",
         feature = "connector-ldap",
+        feature = "connector-xmpp",
         feature = "connector-exec",
         feature = "connector-socket",
         feature = "connector-ws",
@@ -633,6 +636,9 @@ pub fn buildinfo(json: bool) -> String {
     }
     if cfg!(feature = "connector-ldap") {
         connectors.push("ldap");
+    }
+    if cfg!(feature = "connector-xmpp") {
+        connectors.push("xmpp");
     }
     if cfg!(feature = "connector-exec") {
         connectors.push("exec");
@@ -809,6 +815,7 @@ fn enabled_features() -> Vec<&'static str> {
     feature!("connector-socket");
     feature!("connector-time");
     feature!("connector-ws");
+    feature!("connector-xmpp");
     feature!("listen");
     feature!("netcheck");
     feature!("numeric");
@@ -1016,6 +1023,19 @@ pub fn wire_connectors_with(config: &RootConfig, supplied: &Supplied) -> Result<
                     wiring.scope.clone(),
                 )
                 .map_err(|e| e.to_string())?,
+            // `ldap`'s discipline for chat: the scope holds the account, its
+            // password (resolved once per process, `xmpp::password`) and
+            // whom it may write to; a program holds sessions by handle.
+            #[cfg(feature = "connector-xmpp")]
+            "xmpp" => registry
+                .wire(
+                    "xmpp",
+                    std::sync::Arc::new(drt_connector_xmpp::XmppConnector::with_password(
+                        crate::xmpp::password(wiring.scope.as_ref())?,
+                    )),
+                    wiring.scope.clone(),
+                )
+                .map_err(|e| e.to_string())?,
             #[cfg(feature = "connector-exec")]
             "exec" => {
                 let _ = std::io::Write::write_all(
@@ -1116,16 +1136,18 @@ pub fn wire_connectors_with(config: &RootConfig, supplied: &Supplied) -> Result<
 /// handed-in transport; `a_supplied_backing_may_not_shadow_a_builtin`
 /// checks the two agree.
 fn carries_builtin(family: &str) -> bool {
-    let carried: [(&str, bool); 13] = [
+    let carried: [(&str, bool); 15] = [
         ("time", cfg!(feature = "connector-time")),
         ("fs", cfg!(feature = "connector-fs")),
         ("sql", cfg!(feature = "connector-sql")),
         ("crypto", cfg!(feature = "connector-crypto")),
+        ("aloecrypt", cfg!(feature = "connector-aloecrypt")),
         ("data", cfg!(feature = "connector-data")),
         ("ssh", cfg!(feature = "connector-ssh")),
         ("rest", cfg!(feature = "connector-rest")),
         ("ssmtp", cfg!(feature = "connector-ssmtp")),
         ("ldap", cfg!(feature = "connector-ldap")),
+        ("xmpp", cfg!(feature = "connector-xmpp")),
         ("exec", cfg!(feature = "connector-exec")),
         ("socket", cfg!(feature = "connector-socket")),
         ("ws", cfg!(feature = "connector-ws")),
@@ -1144,8 +1166,22 @@ fn carries_builtin(family: &str) -> bool {
 /// quiet kind of wrong.
 #[cfg(feature = "plugins")]
 const BUILTIN_FAMILIES: &[&str] = &[
-    "time", "fs", "sql", "crypto", "data", "ssh", "rest", "ssmtp", "ldap", "exec", "socket", "ws",
-    "net", "kv",
+    "time",
+    "fs",
+    "sql",
+    "crypto",
+    "aloecrypt",
+    "data",
+    "ssh",
+    "rest",
+    "ssmtp",
+    "ldap",
+    "xmpp",
+    "exec",
+    "socket",
+    "ws",
+    "net",
+    "kv",
 ];
 
 /// Every plugin family's name, judged before anything is wired.
@@ -2201,9 +2237,10 @@ pub fn main(cli: Cli) -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            // `drt tunnel` is `drt p2p` now (doc/P2P.md §9): every mode but
-            // the WebSocket to TCP bridge prints its `drt p2p` form and runs
-            // as that.
+            // `drt tunnel` is `drt p2p` now (doc/P2P.md §9): every mode
+            // prints its `drt p2p` form and runs as that, the WebSocket to
+            // TCP bridge as `--listen-ws`. A `--listen` on a name rather
+            // than ip:port has no such form and is served below.
             #[cfg(feature = "p2p")]
             if let Some((form, args)) = crate::p2p::from_tunnel(&resolved.mode, &resolved) {
                 eprintln!("drt tunnel: this is `{form}` now; `drt tunnel` goes away in a release");
@@ -2217,8 +2254,9 @@ pub fn main(cli: Cli) -> ExitCode {
             }
             if matches!(resolved.mode, crate::tunnel::Mode::Listen { .. }) {
                 eprintln!(
-                    "drt tunnel: the WebSocket to TCP bridge is the `bridge` block under `drt \
-                     start` now; `drt tunnel --listen` goes away in a release"
+                    "drt tunnel: the WebSocket to TCP bridge is `drt p2p --listen-ws` now, \
+                     or the `bridge` block under `drt start`; `drt tunnel --listen` goes away \
+                     in a release"
                 );
             }
             let runtime = tokio::runtime::Runtime::new().expect("a tokio runtime");

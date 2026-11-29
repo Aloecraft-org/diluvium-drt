@@ -1,0 +1,15 @@
+logged in as bot@localhost/demo
+presence from echo@localhost/srv: available chat
+message from echo@localhost/srv: hello, <echo> & friends
+someone@elsewhere.example: error: someone@elsewhere.example is not someone this instance may write to (the scope's allow)
+
+what reached the server:
+  <?xml version='1.0'?><stream:stream xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams' to='localhost' version='1.0'>
+  <auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='PLAIN'><base64, redacted></auth>
+  <?xml version='1.0'?><stream:stream xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams' to='localhost' version='1.0'>
+  <iq type='set' id='bind'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><resource>demo</resource></bind></iq>
+  <presence/>
+  <message to='echo@localhost' type='chat' id='<minted by the host>'><body>hello, &lt;echo&gt; &amp; friends</body></message>
+  <presence><show>away</show><status>done</status></presence>
+  <presence type='unavailable'/>
+  </stream:stream>

@@ -1,6 +1,6 @@
 # 30-signaling-room
 
-A signalling server for `doc/DRT-Signalling.md`, written as a `drt start`
+A signalling server for `doc/doc_old/DRT-Signalling.md`, written as a `drt start`
 program. It is for an answerer that cannot take a request, such as a
 browser page: the answerer reads calls from the server, and the caller's
 one request is held until the answerer replies.
@@ -13,7 +13,7 @@ drt start --config app.json
 ```
 
 A page serving `ssh` answers every call with `listen`, from
-`drt_browser_access.js` (`doc/BrowserAccess.md` §10.4):
+`drt_browser_access.js` (`doc/doc_old/BrowserAccess.md` §10.4):
 
 ```js
 import { listen } from './drt_browser_access.js';

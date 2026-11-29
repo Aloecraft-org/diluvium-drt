@@ -42,8 +42,8 @@ reference. Everything here is v0.8.0.
 | [`26-arrays`](26-arrays) | The `array` library: a typed buffer the core owns rather than a Lua table, elementwise arithmetic with a scalar broadcast, and why the contents print as IEEE bits and never as decimals. | `drt run app.dlua` |
 | [`27-reductions-and-grouping`](27-reductions-and-grouping) | The three rules that make a reduction answer the same thing on every target: a canonical summation order, one total ordering with NaN last, and first-appearance group ids. | `drt run app.dlua` |
 | [`28-fft`](28-fft) | `rfft` on a real signal, printed as `real:imag` bit patterns. The example where a compiler flag that failed to reach one target shows up as a differing hex digit. | `drt run app.dlua` |
-| [`29-browser-access`](29-browser-access) | Signalling is a program: the host answers `doc/DRT-Signalling.md`'s caller request with its own record, and the browser then reaches the host's scope directly over WebRTC. | `./demo.sh` |
-| [`30-signaling-room`](30-signaling-room) | The reference server for `doc/DRT-Signalling.md`: a caller's request is held until an answerer that cannot take requests, such as a page, reads it by cursor and answers. Its event stream says when to read. | `./demo.sh` |
+| [`29-browser-access`](29-browser-access) | Signalling is a program: the host answers `doc/doc_old/DRT-Signalling.md`'s caller request with its own record, and the browser then reaches the host's scope directly over WebRTC. | `./demo.sh` |
+| [`30-signaling-room`](30-signaling-room) | The reference server for `doc/doc_old/DRT-Signalling.md`: a caller's request is held until an answerer that cannot take requests, such as a page, reads it by cursor and answers. Its event stream says when to read. | `./demo.sh` |
 | [`31-streaming-responses`](31-streaming-responses) | Server-Sent Events from a program: a reply with `stream = true` sends the head at once, the body follows in pieces, and a client that leaves is reported back. | `./demo.sh` |
 | [`32-kv`](32-kv) | A key-value store on the signalling server: every key has a version a write can name, a TTL key lives while it is refreshed, and `drt kv`, `curl` and a program reach the same keys. | `./demo.sh` |
 | [`33-second-factor-and-jwks`](33-second-factor-and-jwks) | TOTP and EdDSA with every key in the host: enrol a label as an `otpauth://` URI, accept its code once, and sign a token whose public half is a JWK. | `drt run --config app.json` |
@@ -51,6 +51,7 @@ reference. Everything here is v0.8.0.
 | [`35-drt-js`](35-drt-js) | `drt.js` in a page: an xterm.js terminal running `drt` with no config and no files, and an Alpine panel for the instances of what it runs. | `python3 -m http.server` |
 | [`36-post-quantum`](36-post-quantum) | ML-DSA signatures and ML-KEM encryption with every private key a label in the host: the public half is text a program hands out, and the grants on `sign` and `decrypt` name the labels it may use. | `drt run --config app.json` |
 | [`37-page-connectors`](37-page-connectors) | A page answers a connector family drt does not carry with a JavaScript object: what it returns is the reply, what it throws is an `error`, and the config gates it like any family. Runs in a browser. | `python3 -m http.server` |
+| [`38-chat-over-xmpp`](38-chat-over-xmpp) | The xmpp connector logs in as the deployment's account, whose password the program never holds: a session is a handle to `send`, `recv` and `presence` on, and whom it may write to is the scope's allowlist. | `./demo.sh` |
 
 `drt run` executes one program to completion and exits — no swarm, no
 listeners, no second instance — and it is what `01`–`07`, `10`, `12`, `16`,
@@ -92,7 +93,7 @@ cd examples && DRT=../target/release/drt ./run-all.sh
 ```
 
 The same gate runs against the portable build, under wasmtime — the
-wrapper puts the flags on ([`doc/Wasm.md`](../doc/Wasm.md)):
+wrapper puts the flags on ([`doc/doc_old/Wasm.md`](../doc/doc_old/Wasm.md)):
 
 ```
 cargo build --profile release-small -p drt --no-default-features --features wasi --target wasm32-wasip2
@@ -151,7 +152,7 @@ Named rather than omitted, so you are not left looking for them.
   before a leg proceeds, the STUN pair — is in [`rendezvous/`](rendezvous),
   which wants a machine on either side and so is neither numbered nor gated.
 - **The browser tier.** The same runtime runs in a page behind a terminal
-  contract (`doc/Browser.md`), and the gate above already runs these
+  contract (`doc/doc_old/Browser.md`), and the gate above already runs these
   examples there. What is not numbered is the page itself.
 - **Your own API.** `05-calling-a-rest-api-live` reaches GitHub's because it
   has to name one origin. Pointing it elsewhere is an edit to

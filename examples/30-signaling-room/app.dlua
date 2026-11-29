@@ -1,4 +1,4 @@
--- A signalling server for doc/DRT-Signalling.md, v1, serving one name.
+-- A signalling server for doc/doc_old/DRT-Signalling.md, v1, serving one name.
 -- room.dlua holds the calls, answers.dlua answers or refuses one,
 -- events.dlua is the call notification stream, http.dlua the replies and
 -- the two tokens.

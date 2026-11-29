@@ -1,4 +1,4 @@
--- Signalling for this host (doc/DRT-Signalling.md), under the name 'box'.
+-- Signalling for this host (doc/doc_old/DRT-Signalling.md), under the name 'box'.
 -- The host is its own answerer, so a call is answered as it arrives: the
 -- reply to POST /v1/box/calls is the host's record. No room, no third party.
 local requests = queue.declare('http_in',    {capacity = 8})

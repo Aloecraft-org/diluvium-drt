@@ -17,7 +17,7 @@
 --
 -- This is why it is `host.time()` and not `time.now()`. `time` is the pure
 -- calendar library (`time.iso`, `time.fields`, ...) and there is no clock
--- in it, because a clock is not pure. See doc/HostBaseline.md.
+-- in it, because a clock is not pure. See doc/doc_old/HostBaseline.md.
 print("time:             " .. host.time())
 
 -- `host.try` is `host.call` without the raise: it returns the reply's
