@@ -8,9 +8,7 @@ added:
     `webauthn/assert_finish` take the page's `response` and answer
     `{valid, ...}`. The program stores each `credential` and hands it
     back at sign-in. The relying party id and the allowed origins are the
-    plugin's scope, so a deployment states them and a program cannot. It
-    is built from source (`cargo build -p drt-plugin-webauthn`); releases
-    do not carry plugin binaries yet.
+    plugin's scope, so a deployment states them and a program cannot.
   - |
     `webauthn/assert_begin {binding}` binds a sign-in to the program's
     text: the challenge is `SHA-256(nonce || binding)` with the plugin's

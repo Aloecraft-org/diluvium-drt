@@ -10,8 +10,7 @@ added:
     which today means `slim` with the `plugins` feature added. Each node
     that calls it gets a process and sessions of its own; `wake` and
     `vital` are pushes, so they need `drt start`; and a `{"prompt": ..}`
-    password is refused, because a plugin has no terminal. It is built from
-    source (`cargo build -p drt-plugin-xmpp`) and is not a release asset yet.
+    password is refused, because a plugin has no terminal.
 changed:
   - |
     A plugin may answer a builtin family in a build that does not carry

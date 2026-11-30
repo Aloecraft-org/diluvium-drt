@@ -1,0 +1,12 @@
+added:
+  - |
+    Releases and dev builds carry the plugins: `drt_plugin_xmpp_<platform>`,
+    `drt_plugin_webauthn_<platform>` and `drt_plugin_aloelite_<platform>`
+    beside `drt_<platform>`, for the same five platforms (`.exe` on
+    Windows), built from the same commit and listed in `SHA256SUMS.txt`.
+    Each is run under that platform's `full` before it is published: it
+    prints its manifest, and `webauthn` and `aloelite` answer a call from a
+    program. `full` carries `xmpp` itself and refuses a plugin of that
+    name, so `drt_plugin_xmpp` is for a `drt` built without that connector
+    (`--no-default-features --features slim,plugins`); no released `drt`
+    starts it.
