@@ -40,7 +40,7 @@ surfaces.
   `drt-ssh-web` the SSH client for a page.
 - `crates/drt-web` the browser build, with its Chromium suite in
   `browser-test/`. `crates/drt-plugin` out-of-process connector plugins,
-  wired behind the non-default `plugins` feature.
+  wired behind the `plugins` feature, which `full` carries.
 - `connectors/*` one crate per hostcall family (fs, sql, ssh, rest, ...).
 - `examples/` numbered walkthroughs; each has a `meta.json` and an
   `expected.txt` that `examples/run-all.sh` diffs against.
@@ -62,9 +62,9 @@ script/config-schema.sh --check            # after touching drt-config
 cd examples && DRT=../target/debug/drt ./run-all.sh
 ```
 
-Build the examples binary with `--features full`, not
-`--all-features`: `plugins` makes the profile `custom`, and the gate
-skips every example that needs `full`.
+Build the examples binary with `--features full`. A `slim` build's
+profile is not `full`, and the gate skips every example that needs
+`full`.
 
 Heavier gates, each one a CI job (see `.github/workflows/ci.yml`):
 
