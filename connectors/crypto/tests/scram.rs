@@ -8,6 +8,7 @@
 //!
 //! Configurable values:
 //! - `RFC_*`: RFC 7677 §3's exchange (user `user`, password `pencil`).
+//! - `ADMIN_PASSWORD`: a password the deployment provisions as a secret.
 //! - `ROUNDS`: the iteration count the non-RFC tests use, the floor, so a
 //!   debug build stays quick.
 //!
@@ -30,6 +31,8 @@ c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0";
 const RFC_CLIENT_PROOF: &str = "dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=";
 const RFC_SERVER_SIGNATURE: &str = "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=";
 const ROUNDS: i64 = 4096;
+/// The configured secret `admin-password`, in the keyed wiring only.
+const ADMIN_PASSWORD: &str = "correct horse battery staple";
 
 // depth: the scopes, the calls, and a client that shares no code with them
 
@@ -47,10 +50,16 @@ fn map(entries: Vec<(&str, rmpv::Value)>) -> rmpv::Value {
 
 fn scopes() -> [Scope; 2] {
     [
-        Scope(map(vec![(
-            "key",
-            "capability-testing-dev-key-0123456789".into(),
-        )])),
+        Scope(map(vec![
+            ("key", "capability-testing-dev-key-0123456789".into()),
+            (
+                "secrets",
+                rmpv::Value::Array(vec![map(vec![
+                    ("name", "admin-password".into()),
+                    ("key", ADMIN_PASSWORD.into()),
+                ])]),
+            ),
+        ])),
         Scope(map(vec![("verify_only", true.into())])),
     ]
 }
@@ -200,6 +209,36 @@ fn the_default_iterations_are_answered() {
         .and_then(|(_, v)| v.as_i64())
         .unwrap();
     assert_eq!(n, 600_000);
+}
+
+/// `secret` names a configured secret, and the credential is the one its
+/// bytes would give as a password.
+#[test]
+fn a_configured_secret_stands_in_for_the_password() {
+    let [keyed, verify_only] = scopes();
+    let named = |scope: &Scope, a: Vec<(&str, rmpv::Value)>| {
+        let mut a = a;
+        a.push(("iterations", ROUNDS.into()));
+        call(scope, "crypto/scram_credential", map(a))
+    };
+    let cred = named(&keyed, vec![("secret", "admin-password".into())]).unwrap();
+    let message = "n=admin,r=abc,r=abcdef,s=c2FsdA==,i=4096,c=biws,r=abcdef";
+    let (proof, _) = client(ADMIN_PASSWORD, text(&cred, "salt"), ROUNDS, message);
+    assert!(valid(&verify(&keyed, &cred, message, &proof)));
+
+    let unknown = named(&keyed, vec![("secret", "nobody".into())]).unwrap_err();
+    assert!(unknown.contains("no configured secret is named 'nobody'"));
+    let both = named(
+        &keyed,
+        vec![
+            ("secret", "admin-password".into()),
+            ("password", "p".into()),
+        ],
+    )
+    .unwrap_err();
+    assert!(both.contains("not both"));
+    let keyless = named(&verify_only, vec![("secret", "admin-password".into())]).unwrap_err();
+    assert!(keyless.contains("holds no secret"));
 }
 
 #[test]
