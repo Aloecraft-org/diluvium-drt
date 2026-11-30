@@ -49,6 +49,7 @@ const SHIPPED_EXACT: &[&str] = &[
     "examples/37-page-connectors/app.json",
     "examples/37-page-connectors/locked.json",
     "examples/38-chat-over-xmpp/deploy.json",
+    "examples/39-slow-work-in-a-worker/app.json",
     "examples/11-tunnel-and-relay/rendezvous.json",
     "examples/19-a-tunnel-a-program-can-use/park.json",
     "examples/19-a-tunnel-a-program-can-use/claim.json",

@@ -1,0 +1,11 @@
+added:
+  - |
+    `crypto/scram_credential` and `crypto/scram_verify`: the server's half
+    of SCRAM-SHA-256 (RFC 7677), for a login whose client runs the real
+    exchange, as a browser does with WebCrypto. `scram_credential
+    {password, salt?, iterations?}` answers what a server stores (`salt`,
+    `iterations`, `stored_key`, `server_key`; 600000 PBKDF2 rounds unless
+    told otherwise), and `scram_verify {stored_key, server_key,
+    auth_message, client_proof}` answers `{valid, server_signature}`.
+    Values are base64, as SCRAM's messages carry them. Neither call needs
+    a key of the host's, so a `verify_only` wiring answers both.

@@ -1,0 +1,6 @@
+added:
+  - |
+    `examples/39-slow-work-in-a-worker`: a program on the http listener
+    that hands a slow request to a spawned worker and answers other
+    requests while it runs. The worker's answer comes back on the
+    parent's inbox through `host.ref()` and `endpoint.bind`.

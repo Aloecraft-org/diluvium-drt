@@ -20,6 +20,8 @@
 //! crypto/totp            {key, alg?, digits?, period?}                  -> {code, step, expires}
 //! crypto/totp_verify     {key, code, alg?, digits?, period?, window?, after?} -> {valid, step?|reason}
 //! crypto/totp_enroll     {key, account, issuer?, alg?, digits?, period?} -> {secret, uri}; the one call that hands out a seed
+//! crypto/scram_credential {password, salt?, iterations?}                  -> {salt, iterations, stored_key, server_key}
+//! crypto/scram_verify    {stored_key, server_key, auth_message, client_proof} -> {valid, server_signature?}
 //! ```
 //!
 //! What a `key` name resolves to, which is the fan-out every keyed call
@@ -186,9 +188,41 @@
 //!   the verifier to bound attempts per account; the host cannot, since it
 //!   does not know which account a call is for.
 //!
+//! ## SCRAM-SHA-256: the server's half, with no key of the host's
+//!
+//! - RFC 5802 over SHA-256 (RFC 7677). The client (a browser, with
+//!   WebCrypto) runs the real exchange; these two calls are the two things
+//!   the server computes and a guest cannot: PBKDF2 once, when a password
+//!   is set, and the proof check at each login.
+//! - **`scram_credential` is the only call that sees a password**, and it
+//!   answers what a server stores: `salt`, `iterations`, `stored_key` and
+//!   `server_key`. None of the four signs a login by itself, which is
+//!   SCRAM's point, but together they are what an offline guess is run
+//!   against, so they are stored like a password hash. `salt` is 16 random
+//!   bytes unless one is passed (a migration, or a test vector).
+//! - **`scram_verify` takes no key by name.** `stored_key` and
+//!   `server_key` are the caller's own stored record, so a host-held key
+//!   would add nothing; the call exists because the compare is constant
+//!   time here and HMAC under a caller's bytes is not otherwise offered.
+//!   `server_signature` is answered only with `valid = true`: it is what
+//!   proves the server to the client, and a failed login is owed no proof.
+//! - **Every binary value is standard base64, padded**, unlike the hex the
+//!   rest of the family answers: it is the spelling SCRAM's own messages
+//!   carry (`s=`, `p=`, `v=`), so a program copies fields rather than
+//!   converting them. `auth_message` is the text RFC 5802 §3 defines
+//!   (`client-first-bare,server-first,client-final-without-proof`), which
+//!   the program assembles; the nonce in it is `crypto/random`'s.
+//! - **The password is hashed as the bytes given.** RFC 7677 asks for
+//!   SASLprep; this host does not normalise, so both sides must agree on
+//!   the form (NFKC before the call, as a browser would, or ASCII).
+//! - Both calls need no key, so a `verify_only` wiring answers them. The
+//!   password is a call argument, so it is in the message log like every
+//!   argument: `ldap/bind`'s is too.
+//!
 //! ## Departures from the C, noted rather than hidden
 //!
-//! - `derive`, `public_key`, the EdDSA keys and the three TOTP calls are
+//! - `derive`, `public_key`, the EdDSA keys, the three TOTP calls and the
+//!   two SCRAM calls are
 //!   DRT's alone: `dhost_crypto.c` answers none of them, so a program that
 //!   uses them runs under `drt` and not yet under the plain host.
 //! - The C's fixed tables (`DH_MAX_SECRETS`, `DH_MAX_TURN_URIS`) are
@@ -257,6 +291,21 @@ const TOTP_WINDOW_MAX: i64 = 10;
 /// An enrolment's account and issuer are what an authenticator shows in
 /// its list; past this they are not names.
 const TOTP_NAME_MAX: usize = 128;
+
+/// PBKDF2 rounds for `scram_credential`. RFC 7677 §4 sets the floor; the
+/// default is what a password hashed with PBKDF2-HMAC-SHA256 is given
+/// today. The client runs the same count at every login, and a browser's
+/// WebCrypto does that in well under a second.
+const SCRAM_ITERATIONS_MIN: i64 = 4096;
+const SCRAM_ITERATIONS_MAX: i64 = 2_000_000;
+const SCRAM_ITERATIONS_DEFAULT: i64 = 600_000;
+/// The salt, in bytes. Sixteen random ones unless the caller passes its own.
+const SCRAM_SALT_MIN: usize = 8;
+const SCRAM_SALT_MAX: usize = 64;
+const SCRAM_SALT_DEFAULT: usize = 16;
+const SCRAM_PASSWORD_MAX: usize = 1024;
+/// Three SCRAM messages, each a few short fields.
+const SCRAM_AUTH_MESSAGE_MAX: usize = 4096;
 
 /// Domain separation: the master secret signs nothing directly, it only
 /// keys these two derivations. Versioned, so a future scheme can coexist.
@@ -2060,6 +2109,128 @@ fn percent_encode(s: &str) -> String {
     out
 }
 
+// depth: SCRAM-SHA-256, RFC 5802 §3 over RFC 7677's hash
+
+/// RFC 5802's `Hi`: PBKDF2-HMAC-SHA256 with one 32-byte block. The keyed
+/// state is cloned per round, so a round is two compressions and not four.
+fn scram_hi(password: &[u8], salt: &[u8], iterations: u32) -> [u8; 32] {
+    let keyed =
+        <hmac::Hmac<Sha256> as Mac>::new_from_slice(password).expect("hmac takes any key length");
+    let mut mac = keyed.clone();
+    mac.update(salt);
+    mac.update(&1u32.to_be_bytes());
+    let mut u: [u8; 32] = mac.finalize().into_bytes().into();
+    let mut out = u;
+    for _ in 1..iterations {
+        let mut mac = keyed.clone();
+        mac.update(&u);
+        u = mac.finalize().into_bytes().into();
+        for (o, b) in out.iter_mut().zip(u) {
+            *o ^= b;
+        }
+    }
+    out
+}
+
+/// A base64 argument of exactly 32 bytes: a key, a proof.
+fn scram_b64_32(args: Option<&rmpv::Value>, call: &str, name: &str) -> Result<[u8; 32], CallError> {
+    field(args, name)
+        .and_then(as_str)
+        .and_then(|s| B64STD.decode(s).ok())
+        .and_then(|b| <[u8; 32]>::try_from(b).ok())
+        .ok_or_else(|| CallError::new(format!("{call}: args.{name} must be 32 bytes as base64")))
+}
+
+/// `crypto/scram_credential {password, salt?, iterations?}`: what a server
+/// stores for one password. Called when a password is set, never at login.
+fn do_scram_credential(args: Option<&rmpv::Value>) -> CallResult {
+    const CALL: &str = "crypto/scram_credential";
+    let password = field(args, "password")
+        .and_then(as_str)
+        .filter(|p| !p.is_empty() && p.len() <= SCRAM_PASSWORD_MAX)
+        .ok_or_else(|| {
+            CallError::new(format!(
+                "{CALL}: args.password must be a string of 1..{SCRAM_PASSWORD_MAX} bytes"
+            ))
+        })?;
+    let iterations = match field(args, "iterations") {
+        None => SCRAM_ITERATIONS_DEFAULT,
+        Some(v) => v
+            .as_i64()
+            .filter(|i| (SCRAM_ITERATIONS_MIN..=SCRAM_ITERATIONS_MAX).contains(i))
+            .ok_or_else(|| {
+                CallError::new(format!(
+                    "{CALL}: args.iterations must be {SCRAM_ITERATIONS_MIN}..{SCRAM_ITERATIONS_MAX}"
+                ))
+            })?,
+    };
+    let salt = match field(args, "salt") {
+        None => {
+            let mut salt = vec![0u8; SCRAM_SALT_DEFAULT];
+            drt_platform::entropy::fill(&mut salt)
+                .map_err(|e| CallError::new(format!("{CALL}: {e}")))?;
+            salt
+        }
+        Some(v) => as_str(v)
+            .and_then(|s| B64STD.decode(s).ok())
+            .filter(|s| (SCRAM_SALT_MIN..=SCRAM_SALT_MAX).contains(&s.len()))
+            .ok_or_else(|| {
+                CallError::new(format!(
+                    "{CALL}: args.salt must be {SCRAM_SALT_MIN}..{SCRAM_SALT_MAX} bytes as base64"
+                ))
+            })?,
+    };
+    let salted = scram_hi(password.as_bytes(), &salt, iterations as u32);
+    let client_key = hmac_sha256(&salted, b"Client Key");
+    let stored_key = Sha256::digest(client_key);
+    let server_key = hmac_sha256(&salted, b"Server Key");
+    Ok(map(vec![
+        ("salt", rmpv::Value::from(B64STD.encode(&salt))),
+        ("iterations", rmpv::Value::from(iterations)),
+        ("stored_key", rmpv::Value::from(B64STD.encode(stored_key))),
+        ("server_key", rmpv::Value::from(B64STD.encode(server_key))),
+    ]))
+}
+
+/// `crypto/scram_verify {stored_key, server_key, auth_message,
+/// client_proof}`. A verdict, like `jwt_verify`: a wrong proof is `{valid
+/// = false}` and not an error; an argument of the wrong shape is an error.
+fn do_scram_verify(args: Option<&rmpv::Value>) -> CallResult {
+    const CALL: &str = "crypto/scram_verify";
+    let stored_key = scram_b64_32(args, CALL, "stored_key")?;
+    let server_key = scram_b64_32(args, CALL, "server_key")?;
+    let proof = scram_b64_32(args, CALL, "client_proof")?;
+    let auth_message = field(args, "auth_message")
+        .and_then(as_str)
+        .filter(|m| !m.is_empty() && m.len() <= SCRAM_AUTH_MESSAGE_MAX)
+        .ok_or_else(|| {
+            CallError::new(format!(
+                "{CALL}: args.auth_message must be a string of 1..{SCRAM_AUTH_MESSAGE_MAX} bytes"
+            ))
+        })?;
+    // ClientKey = ClientProof XOR HMAC(StoredKey, AuthMessage), and the
+    // proof holds if H(ClientKey) is the stored key.
+    let mut client_key = hmac_sha256(&stored_key, auth_message.as_bytes());
+    for (k, p) in client_key.iter_mut().zip(proof) {
+        *k ^= p;
+    }
+    let recomputed = Sha256::digest(client_key);
+    if !bool::from(subtle::ConstantTimeEq::ct_eq(
+        &recomputed[..],
+        &stored_key[..],
+    )) {
+        return Ok(map(vec![("valid", rmpv::Value::Boolean(false))]));
+    }
+    let server_signature = hmac_sha256(&server_key, auth_message.as_bytes());
+    Ok(map(vec![
+        ("valid", rmpv::Value::Boolean(true)),
+        (
+            "server_signature",
+            rmpv::Value::from(B64STD.encode(server_signature)),
+        ),
+    ]))
+}
+
 #[async_trait::async_trait]
 impl Connector for CryptoConnector {
     fn scope_type(&self) -> Box<dyn ScopeType> {
@@ -2101,10 +2272,13 @@ impl Connector for CryptoConnector {
             return match call {
                 "crypto/random" => do_random(args),
                 "crypto/hash" => do_hash(args),
+                "crypto/scram_credential" => do_scram_credential(args),
+                "crypto/scram_verify" => do_scram_verify(args),
                 _ if jwks => do_jwt_verify_jwks(args),
                 other => Err(CallError::new(format!(
                     "{other}: this crypto connector is wired verify_only and holds no key; \
-                     it answers crypto/random, crypto/hash and crypto/jwt_verify with args.jwks"
+                     it answers crypto/random, crypto/hash, crypto/scram_credential, \
+                     crypto/scram_verify and crypto/jwt_verify with args.jwks"
                 ))),
             };
         }
@@ -2124,6 +2298,8 @@ impl Connector for CryptoConnector {
             "crypto/totp" => do_totp(self, &keys, asker.caller, args),
             "crypto/totp_verify" => do_totp_verify(self, &keys, asker.caller, args),
             "crypto/totp_enroll" => do_totp_enroll(self, &keys, asker.caller, args),
+            "crypto/scram_credential" => do_scram_credential(args),
+            "crypto/scram_verify" => do_scram_verify(args),
             other => Err(CallError::new(format!(
                 "the crypto connector has no call '{other}'"
             ))),

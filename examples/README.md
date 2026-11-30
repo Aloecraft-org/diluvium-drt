@@ -52,6 +52,7 @@ reference. Everything here is v0.8.0.
 | [`36-post-quantum`](36-post-quantum) | ML-DSA signatures and ML-KEM encryption with every private key a label in the host: the public half is text a program hands out, and the grants on `sign` and `decrypt` name the labels it may use. | `drt run --config app.json` |
 | [`37-page-connectors`](37-page-connectors) | A page answers a connector family drt does not carry with a JavaScript object: what it returns is the reply, what it throws is an `error`, and the config gates it like any family. Runs in a browser. | `python3 -m http.server` |
 | [`38-chat-over-xmpp`](38-chat-over-xmpp) | The xmpp connector logs in as the deployment's account, whose password the program never holds: a session is a handle to `send`, `recv` and `presence` on, and whom it may write to is the scope's allowlist. | `./demo.sh` |
+| [`39-slow-work-in-a-worker`](39-slow-work-in-a-worker) | A server that stays quick while one request is slow: the slow work is pushed to a spawned worker, its answer lands on the parent's inbox, and other requests are answered in between. | `./demo.sh` |
 
 `drt run` executes one program to completion and exits — no swarm, no
 listeners, no second instance — and it is what `01`–`07`, `10`, `12`, `16`,
