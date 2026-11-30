@@ -1,0 +1,9 @@
+{
+  "_comment": "The TCP service: a program with an http listener. Nothing here knows a WebSocket is in front of it.",
+
+  "program": { "path": "app.dlua" },
+
+  "listeners": [
+    { "scheme": "http", "address": "127.0.0.1:18546", "queue": "http_in", "reply_queue": "http_out" }
+  ]
+}

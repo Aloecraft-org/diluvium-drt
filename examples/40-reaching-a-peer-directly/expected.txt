@@ -1,0 +1,16 @@
+$ drt p2p drt://127.0.0.1:18540/v1/box -p 18542 -- curl -s http://127.0.0.1:18542/early
+drt p2p: http://127.0.0.1:18540/v1/box/calls answered 503: no answerer is present
+exit 1
+
+$ drt p2p drt://127.0.0.1:18540/v1/box -p 18542 -- curl -s http://127.0.0.1:18542/hello
+drt p2p: 127.0.0.1:18542 reaches what the far side forwards to
+answered by the device: /hello
+exit 0
+
+the device's side of it:
+drt p2p: parked at http://127.0.0.1:18540/v1/box, serving 127.0.0.1:18541
+drt p2p: present at http://127.0.0.1:18540/v1/box
+drt p2p: answered c1
+drt p2p: c1: connected
+drt p2p: c1/1: open
+drt p2p: c1/1: closed voluntary (83 up, 115 down)

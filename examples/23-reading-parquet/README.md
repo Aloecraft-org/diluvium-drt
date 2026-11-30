@@ -8,10 +8,10 @@ drt run --config app.json
 
 **A column is bytes, not a table.** `data/read_parquet` answers with the
 column's raw little-endian bytes, so a million-row `f64` column is eight
-megabytes in a Lua string rather than a million Lua values. A build with
-the `numeric` feature adopts those bytes into an `array` with no copy at
-all; a build without it — which is every build today — reads them as a
-string, and `string.unpack` is how you get at one.
+megabytes in a Lua string rather than a million Lua values, and
+`string.unpack` is how you get at one. Handing those bytes to an `array`
+with no copy is not built: every build reads a string today, with the
+`numeric` feature or without.
 
 **Text is a dictionary.** A text column answers as `i64` codes plus
 `uniques`, each distinct string stored once, for the same reason: a

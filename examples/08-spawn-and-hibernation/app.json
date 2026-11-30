@@ -8,6 +8,6 @@
 
   "connectors": {"time": {}},
 
-  "_budget": "The parent's. The child states its own in parent.dlua, and in v0.4.0 that number is taken at its word rather than attenuated.",
+  "_budget": "The parent's. The child states its own in parent.dlua, which may be smaller and never larger.",
   "budget": {"instructions": 5000000}
 }
