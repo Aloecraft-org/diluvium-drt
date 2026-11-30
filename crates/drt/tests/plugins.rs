@@ -95,11 +95,11 @@ fn a_scope_is_wired_only_for_a_plugin_that_takes_one() {
     wire(&config).expect("a scope for a plugin that takes one");
 }
 
-/// A plugin may not take a builtin's family. A guest calling `fs/read`
-/// could not tell that its call now left the process, and a reader of the
-/// config could not either.
+/// A plugin may not take a family this build carries. A guest calling
+/// `fs/read` would be answered by a subprocess with the builtin compiled
+/// in beside it. `fs` is in every profile, so this holds on every build.
 #[test]
-fn a_plugin_may_not_shadow_a_builtin_family() {
+fn a_plugin_may_not_shadow_a_family_this_build_carries() {
     let dir = tempfile::tempdir().unwrap();
     let exec = env!("CARGO_BIN_EXE_drt");
     let file = manifest_file(
@@ -108,19 +108,19 @@ fn a_plugin_may_not_shadow_a_builtin_family() {
         &format!(r#"{{"family":"fs","transport":"spawn","scope":"root","exec":"{exec}"}}"#),
     );
     let err = wire(&config_with("fs", &file)).unwrap_err();
-    assert!(err.contains("builtin connector's family"), "{err}");
+    assert!(err.contains("which this build carries itself"), "{err}");
     assert!(err.contains("fs"), "{err}");
 }
 
-/// The rule holds whatever this build carries. `sql` is a builtin family
-/// even on a build compiled without the sql connector, because a config
-/// that worked on `slim` must not start shadowing a builtin the day it
-/// runs on `full`.
+/// A builtin family this build was compiled without may be answered by a
+/// plugin, and one it was compiled with may not, family by family. On a
+/// `full` build every row is the refusal; a build without `sql` or
+/// `xmpp` (`slim` plus `plugins`) wires those two.
 #[test]
-fn the_builtin_rule_does_not_depend_on_the_features_compiled_in() {
+fn a_plugin_may_answer_a_builtin_family_only_where_the_build_lacks_it() {
     let dir = tempfile::tempdir().unwrap();
     let exec = env!("CARGO_BIN_EXE_drt");
-    for family in ["time", "sql", "exec", "socket", "crypto"] {
+    for family in ["time", "sql", "exec", "socket", "crypto", "xmpp"] {
         let file = manifest_file(
             &dir,
             &format!("{family}.plugin.json"),
@@ -128,11 +128,18 @@ fn the_builtin_rule_does_not_depend_on_the_features_compiled_in() {
                 r#"{{"family":"{family}","transport":"spawn","scope":"root","exec":"{exec}"}}"#
             ),
         );
-        let err = wire(&config_with(family, &file)).unwrap_err();
-        assert!(
-            err.contains("builtin connector's family"),
-            "'{family}' was not refused: {err}"
-        );
+        let carried = drt::connectors::builtin(family)
+            .expect("a builtin family")
+            .carried();
+        match wire(&config_with(family, &file)) {
+            Err(err) if carried => assert!(
+                err.contains("which this build carries itself"),
+                "'{family}' was refused for another reason: {err}"
+            ),
+            Ok(_) if !carried => {}
+            Err(err) => panic!("'{family}' is not carried here and was refused: {err}"),
+            Ok(_) => panic!("'{family}' is carried here and a plugin took it"),
+        }
     }
 }
 

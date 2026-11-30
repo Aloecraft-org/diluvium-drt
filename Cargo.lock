@@ -1752,6 +1752,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "drt-plugin-xmpp"
+version = "0.8.1"
+dependencies = [
+ "base64",
+ "drt-caps",
+ "drt-config",
+ "drt-connector",
+ "drt-connector-xmpp",
+ "drt-plugin",
+ "pollster",
+ "rmpv",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "drt-rtc"
 version = "0.8.1"
 dependencies = [

@@ -1,0 +1,30 @@
+[package]
+name = "drt-plugin-xmpp"
+description = "The xmpp connector as a plugin: the same family in a process of its own, for a drt built without it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The plugin's side of the channel, and the driver that serves a connector
+# over it. Everything this crate adds to the connector is in those two.
+drt-plugin = { workspace = true }
+# The family itself. Not a line of it is repeated here.
+drt-connector-xmpp = { workspace = true }
+drt-connector = { workspace = true }
+drt-caps = { workspace = true }
+# `Secret` and `Echo`: the scope's password is resolved in this process.
+drt-config = { workspace = true }
+
+[[bin]]
+name = "drt-plugin-xmpp"
+path = "src/main.rs"
+
+[dev-dependencies]
+# The host's side, driven by hand: a manifest, a `PluginConnector`, calls.
+pollster = "0.4"
+rmpv = { workspace = true }
+serde_json = "1"
+base64 = "0.22"
+tempfile = "3"
