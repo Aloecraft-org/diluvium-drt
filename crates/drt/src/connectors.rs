@@ -94,10 +94,11 @@ macro_rules! builtin {
 /// Every builtin family, carried by this build or not.
 ///
 /// Listed in full on every build because the rule about names has to be
-/// the same everywhere: a plugin may never take one of these. If that
-/// depended on the features compiled in, a config that worked on `slim`
-/// would start shadowing a builtin the day it ran on `full`, which is the
-/// quiet kind of wrong.
+/// loud everywhere: a plugin may answer one of these only in a build that
+/// does not carry it, and a build that does refuses the plugin by name. So
+/// a config that wires `xmpp` as a plugin on a build without it is refused
+/// the day it runs on `full`, rather than quietly answered by a different
+/// thing than it wired (`check_plugin_names`).
 ///
 /// In the order `drt buildinfo` prints them, which scripts read.
 pub const BUILTINS: &[Builtin] = &[
@@ -347,14 +348,18 @@ fn exec(_scope: Option<&Scope>) -> Result<Arc<dyn Connector>, String> {
 #[cfg(feature = "plugins")]
 fn check_plugin_names(config: &RootConfig) -> Result<(), String> {
     for family in config.plugins.keys() {
-        // A plugin may not shadow a builtin, carried here or not. A config
-        // that could would make `fs/read` mean a subprocess somewhere, and
-        // a reader of that config would have no way to see it.
-        if builtin(family).is_some() {
+        // A plugin may not shadow a builtin this build carries: a config
+        // that could would make `fs/read` mean a subprocess here, with the
+        // builtin compiled in beside it. Where the build does not carry the
+        // family there is nothing to shadow, and the `plugins` entry is how
+        // a reader of the config sees who answers it (owner's decision,
+        // 2026-11-30: a family this binary lacks may be served from
+        // outside it, which is `doc/doc_old/Plugins.md`'s launcher shape).
+        if builtin(family).is_some_and(Builtin::carried) {
             return Err(format!(
-                "config wires a plugin for '{family}', which is a builtin connector's \
-                 family; a plugin may not take one, because a guest calling \
-                 '{family}/...' could not tell that its call now leaves this process"
+                "config wires a plugin for '{family}', which this build carries itself; \
+                 a plugin may answer a builtin family only where the build lacks it, \
+                 so wire '{family}' under `connectors` here, or run a build without it"
             ));
         }
         if config.connectors.contains_key(family) {

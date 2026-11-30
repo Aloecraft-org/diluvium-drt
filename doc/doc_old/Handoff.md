@@ -116,7 +116,8 @@ stands on the branch. Ordered by what I would do first.
    §2.1 drops relay candidates), so it is a design note first.
 5. **Plugins.** The `drt-plugin` crate works and `drt start` wires a
    `plugins` config block through it, behind the non-default `plugins`
-   feature, with a check that a plugin cannot shadow a builtin family.
+   feature, with a check that a plugin cannot shadow a family the build
+   carries.
    What is missing is the design: `doc/Plugins.md` makes a plugin a
    connector backing and `doc/Peers.md` makes it a peer, and neither has
    been reconciled with the other. That decision comes before more code.
