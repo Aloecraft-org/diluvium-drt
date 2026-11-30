@@ -545,4 +545,4 @@ Done:
 - Seen, not changed: `bridge::pump` drops the WebSocket without a close
   frame when the target closes, so a client reads 1006.
   `38-chat-over-xmpp` failed once while a `cargo check` ran beside the
-  gate, and passed four times alone.
+  gate, and passed the five other times it ran.
