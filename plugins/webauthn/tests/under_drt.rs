@@ -51,8 +51,8 @@ const RP_ID: &str = "example.com";
 const ORIGIN: &str = "https://pass.example.com";
 
 /// What the guest runs: a registration, a sign-in, the same answer
-/// offered a second time, and a second sign-in with the stored credential
-/// the first one changed.
+/// offered a second time, a second sign-in with the stored credential
+/// the first one changed, and a sign-in bound to a decision.
 const PROGRAM: &str = r#"
 local function ask(name, args)
     local value, status, detail = host.try(name, args)
@@ -77,6 +77,11 @@ begun = ask("webauthn/assert_begin", { credentials = { first.credential } })
 signed = ask("passkey/get", { options = begun.options })
 local second = ask("webauthn/assert_finish", { challenge_id = begun.challenge_id, response = signed })
 print("signed in", second.valid, second.counter)
+
+begun = ask("webauthn/assert_begin", { credentials = { second.credential }, binding = "request 41: approve" })
+signed = ask("passkey/get", { options = begun.options })
+local bound = ask("webauthn/assert_finish", { challenge_id = begun.challenge_id, response = signed, binding = "request 41: approve" })
+print("bound", bound.valid, #bound.nonce, #bound.signature > 0)
 "#;
 
 const EXPECTED: &str = "\
@@ -84,6 +89,7 @@ registered\ttrue\ttrue
 signed in\ttrue\ttrue\t1\ttrue
 again\tfalse\tchallenge
 signed in\ttrue\t2
+bound\ttrue\t43\ttrue
 ";
 
 /// A guest of a deployment whose scope the plugin refuses.

@@ -164,6 +164,110 @@ fn a_passkey_registers_and_then_signs_in() {
     assert_eq!(get(&done, "counter").as_u64(), Some(2));
 }
 
+/// A bound sign-in, checked the way a third party would: with the public
+/// key from the stored credential, the answered evidence, and `p256` and
+/// `sha2`, none of which this plugin's checks are made of.
+#[test]
+fn a_bound_sign_in_signs_the_binding() {
+    use p256::ecdsa::signature::Verifier as _;
+    use sha2::{Digest, Sha256};
+
+    let c = wired();
+    let (mut passkey, _, credential) = registered(&c);
+    let binding = "request 41: approve, limit 250";
+    let begin = |binding: &str| {
+        call(
+            &c,
+            "webauthn/assert_begin",
+            map(vec![
+                (
+                    "credentials",
+                    rmpv::Value::Array(vec![credential.as_str().into()]),
+                ),
+                ("binding", binding.into()),
+            ]),
+        )
+        .expect("assert_begin")
+    };
+    let finish_with = |begun: &rmpv::Value, response: &str, binding: &str| {
+        call(
+            &c,
+            "webauthn/assert_finish",
+            map(vec![
+                ("challenge_id", text(begun, "challenge_id").as_str().into()),
+                ("response", response.into()),
+                ("binding", binding.into()),
+            ]),
+        )
+        .expect("a finish answers a verdict")
+    };
+
+    let begun = begin(binding);
+    let response = sign(&mut passkey, ORIGIN, &text(&begun, "options"));
+    let done = finish_with(&begun, &response, binding);
+    assert!(valid(&done), "{done}");
+
+    // The challenge the authenticator signed is SHA-256(nonce || binding).
+    let nonce = base64url_decode(&text(&done, "nonce"));
+    assert_eq!(nonce.len(), 32);
+    let client_data = base64url_decode(&text(&done, "client_data_json"));
+    let parsed: serde_json::Value = serde_json::from_slice(&client_data).unwrap();
+    let mut hash = Sha256::new();
+    hash.update(&nonce);
+    hash.update(binding.as_bytes());
+    assert_eq!(
+        parsed["challenge"],
+        base64url_encode(&hash.finalize()).as_str()
+    );
+
+    // And the signature is the credential's, over the answered bytes.
+    let stored: serde_json::Value = serde_json::from_str(&credential).unwrap();
+    let key = &stored["cred"]["cred"]["key"]["EC_EC2"];
+    let coordinate = |name: &str| base64url_decode(key[name].as_str().unwrap());
+    let mut point = vec![4u8];
+    point.extend(coordinate("x"));
+    point.extend(coordinate("y"));
+    let public = p256::ecdsa::VerifyingKey::from_sec1_bytes(&point).unwrap();
+    let mut signed = base64url_decode(&text(&done, "authenticator_data"));
+    signed.extend(Sha256::digest(&client_data));
+    let signature =
+        p256::ecdsa::Signature::from_der(&base64url_decode(&text(&done, "signature"))).unwrap();
+    public
+        .verify(&signed, &signature)
+        .expect("the evidence verifies");
+
+    // A finish that names another binding is refused, and so is a
+    // response to an unbound challenge offered for a bound one.
+    let begun = begin(binding);
+    let response = sign(&mut passkey, ORIGIN, &text(&begun, "options"));
+    let other = finish_with(&begun, &response, "request 41: approve, limit 9000");
+    assert_eq!(text(&other, "reason"), "binding");
+
+    let unbound = assert_begin(&c, &credential);
+    let begun = begin(binding);
+    let response = sign(&mut passkey, ORIGIN, &text(&unbound, "options"));
+    assert!(!valid(&finish_with(&begun, &response, binding)));
+
+    // Two sign-ins bound to the same text get different challenges.
+    let again = begin(binding);
+    assert_ne!(text(&begun, "options"), text(&again, "options"));
+}
+
+/// Without a binding there is no nonce, and the evidence is still there.
+#[test]
+fn an_unbound_sign_in_answers_the_evidence_and_no_nonce() {
+    let c = wired();
+    let (mut passkey, _, credential) = registered(&c);
+    let begun = assert_begin(&c, &credential);
+    let response = sign(&mut passkey, ORIGIN, &text(&begun, "options"));
+    let done = finish(&c, "webauthn/assert_finish", &begun, &response);
+    assert!(valid(&done));
+    assert_eq!(get(&done, "nonce"), &rmpv::Value::Nil);
+    assert_ne!(text(&done, "signature"), "");
+    assert_ne!(text(&done, "authenticator_data"), "");
+    assert_ne!(text(&done, "client_data_json"), "");
+}
+
 #[test]
 fn a_challenge_is_used_once() {
     let c = wired();

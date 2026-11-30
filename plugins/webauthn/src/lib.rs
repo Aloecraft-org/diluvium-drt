@@ -9,8 +9,10 @@
 //! ```text
 //! webauthn/register_begin  {user_id, user_name, display_name?, exclude?} -> {challenge_id, options, expires_in}
 //! webauthn/register_finish {challenge_id, response} -> {valid, credential_id?, credential?, reason?}
-//! webauthn/assert_begin    {credentials}            -> {challenge_id, options, expires_in}
-//! webauthn/assert_finish   {challenge_id, response} -> {valid, credential_id?, counter?, user_verified?, credential?, reason?}
+//! webauthn/assert_begin    {credentials, binding?}  -> {challenge_id, options, expires_in}
+//! webauthn/assert_finish   {challenge_id, response, binding?}
+//!     -> {valid, credential_id?, counter?, user_verified?, credential?,
+//!         authenticator_data?, client_data_json?, signature?, nonce?, reason?}
 //! ```
 //!
 //! - Configurable values: [`CHALLENGE_TTL_DEFAULT`] and its bounds, how
@@ -57,6 +59,28 @@
 //!   `{valid = false, reason}` with the library's sentence. An argument of
 //!   the wrong shape is an error.
 //!
+//! ## A sign-in can sign what was approved
+//!
+//! - **`assert_begin {binding}` puts the program's text inside what the
+//!   authenticator signs.** `binding` is opaque here (a hash of a request
+//!   and the decision on it, say). The challenge becomes `SHA-256(nonce ||
+//!   binding)`, where `nonce` is the 32 random bytes that would have been
+//!   the challenge. The randomness is still this process's, so the program
+//!   cannot choose a challenge outright or reuse one.
+//! - **`assert_finish` answers the evidence.** `authenticator_data`,
+//!   `client_data_json` and `signature` are the verified response's own
+//!   bytes, base64url, and `nonce` (base64url) comes with them when the
+//!   sign-in was bound. Anyone holding the credential's public key can
+//!   then check an approval without this plugin or the program: the
+//!   `challenge` in `client_data_json` is `SHA-256(nonce || binding)`, and
+//!   `signature` is over `authenticator_data || SHA-256(client_data_json)`.
+//! - **The binding is fixed at `assert_begin`.** A page signs the
+//!   challenge it was handed, so what is bound must be known before the
+//!   options are made: call `assert_begin` once the approver has decided.
+//!   A `binding` passed to `assert_finish` is compared with the one begun
+//!   with, and a different one is `{valid = false, reason = "binding"}`.
+//! - With no `binding` the challenge is the library's random one.
+//!
 //! ## Limits
 //!
 //! - Passkeys only: user verification is required, attestation is `none`
@@ -74,6 +98,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
+use sha2::{Digest, Sha256};
 
 use drt_caps::{Scope, ScopeType};
 use drt_connector::{CallError, CallResult, Connector};
@@ -109,6 +134,9 @@ pub const USER_NAMESPACE: Uuid = Uuid::from_bytes([
     0x64, 0x72, 0x74, 0x2f, 0x77, 0x65, 0x62, 0x61, 0x75, 0x74, 0x68, 0x6e, 0x2f, 0x75, 0x31, 0x00,
 ]);
 
+/// What a sign-in is bound to is a digest or a short document, not a file.
+pub const BINDING_MAX: usize = 4096;
+
 /// A credential list is a user's passkeys, not a directory.
 const CREDENTIALS_MAX: usize = 64;
 /// A response is two base64 blobs and a little JSON around them.
@@ -130,7 +158,13 @@ const CALLS: &[(&str, Call)] = &[
 /// The ceremony a `challenge_id` names, kept between its two calls.
 enum Pending {
     Register(PasskeyRegistration),
-    Assert(PasskeyAuthentication, Vec<Passkey>),
+    Assert(PasskeyAuthentication, Vec<Passkey>, Option<Bound>),
+}
+
+/// What a bound sign-in was begun with.
+struct Bound {
+    binding: String,
+    nonce: Vec<u8>,
 }
 
 /// Be the plugin: print the manifest when asked to, and otherwise serve.
@@ -324,6 +358,32 @@ impl WebauthnConnector {
     }
 }
 
+// depth: a bound challenge
+
+/// The challenge of a bound sign-in.
+fn bound_challenge(nonce: &[u8], binding: &str) -> Vec<u8> {
+    let mut hash = Sha256::new();
+    hash.update(nonce);
+    hash.update(binding.as_bytes());
+    hash.finalize().to_vec()
+}
+
+/// A begun sign-in, expecting `challenge` in place of the one it was made
+/// with. `webauthn-rs` picks its own challenge and offers no way to set
+/// one, so the state is written out, the field replaced, and read back. A
+/// library version that keeps the challenge somewhere else is refused
+/// here by name, never served unbound.
+fn bind(state: PasskeyAuthentication, challenge: &[u8]) -> Result<PasskeyAuthentication, String> {
+    const MOVED: &str = "this build cannot bind a sign-in: webauthn-rs keeps its challenge \
+                         somewhere this plugin does not know";
+    let mut doc = serde_json::to_value(&state).map_err(|_| MOVED)?;
+    match doc.pointer_mut("/ast/challenge") {
+        Some(kept @ serde_json::Value::String(_)) => *kept = B64URL.encode(challenge).into(),
+        _ => return Err(MOVED.into()),
+    }
+    serde_json::from_value(doc).map_err(|_| MOVED.into())
+}
+
 // depth: the four calls
 
 fn register_begin(c: &WebauthnConnector, args: Option<&rmpv::Value>) -> CallResult {
@@ -410,20 +470,50 @@ fn assert_begin(c: &WebauthnConnector, args: Option<&rmpv::Value>) -> CallResult
             .collect::<Result<_, _>>()?,
         _ => return Err(shape()),
     };
-    let (options, state) = c
+    let binding = match field(args, "binding") {
+        None => None,
+        Some(v) => Some(
+            as_text(v)
+                .filter(|b| !b.is_empty() && b.len() <= BINDING_MAX)
+                .ok_or_else(|| {
+                    CallError::new(format!(
+                        "{CALL}: args.binding must be a string of 1..{BINDING_MAX} bytes"
+                    ))
+                })?,
+        ),
+    };
+    let (mut options, mut state) = c
         .webauthn
         .start_passkey_authentication(&passkeys)
         .map_err(|e| CallError::new(format!("{CALL}: {e}")))?;
+    let bound = match binding {
+        None => None,
+        Some(binding) => {
+            let nonce = std::mem::take(&mut options.public_key.challenge);
+            let challenge = bound_challenge(&nonce, binding);
+            state = bind(state, &challenge).map_err(|e| CallError::new(format!("{CALL}: {e}")))?;
+            options.public_key.challenge = challenge;
+            Some(Bound {
+                binding: binding.to_string(),
+                nonce,
+            })
+        }
+    };
     let options = serde_json::to_string(&options).expect("options are plain data");
-    c.begun(CALL, options, Pending::Assert(state, passkeys))
+    c.begun(CALL, options, Pending::Assert(state, passkeys, bound))
 }
 
 fn assert_finish(c: &WebauthnConnector, args: Option<&rmpv::Value>) -> CallResult {
     const CALL: &str = "webauthn/assert_finish";
     let response: PublicKeyCredential = json_arg(args, CALL, "response")?;
-    let Some(Pending::Assert(state, passkeys)) = c.take(args, CALL)? else {
+    let Some(Pending::Assert(state, passkeys, bound)) = c.take(args, CALL)? else {
         return invalid("challenge");
     };
+    if let Some(given) = field(args, "binding") {
+        if bound.as_ref().map(|b| b.binding.as_str()) != as_text(given) {
+            return invalid("binding");
+        }
+    }
     let result = match c.webauthn.finish_passkey_authentication(&response, &state) {
         Ok(result) => result,
         Err(e) => return invalid(e),
@@ -434,6 +524,20 @@ fn assert_finish(c: &WebauthnConnector, args: Option<&rmpv::Value>) -> CallResul
         ("counter", result.counter().into()),
         ("user_verified", result.user_verified().into()),
     ];
+    // The evidence: the bytes that were verified, as the page sent them.
+    let raw = &response.response;
+    answer.push((
+        "authenticator_data",
+        B64URL.encode(&raw.authenticator_data).into(),
+    ));
+    answer.push((
+        "client_data_json",
+        B64URL.encode(&raw.client_data_json).into(),
+    ));
+    answer.push(("signature", B64URL.encode(&raw.signature).into()));
+    if let Some(bound) = &bound {
+        answer.push(("nonce", B64URL.encode(&bound.nonce).into()));
+    }
     // The stored credential, again, when this assertion changed it.
     for mut passkey in passkeys {
         if passkey.update_credential(&result) == Some(true) {

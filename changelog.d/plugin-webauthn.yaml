@@ -11,3 +11,13 @@ added:
     plugin's scope, so a deployment states them and a program cannot. It
     is built from source (`cargo build -p drt-plugin-webauthn`); releases
     do not carry plugin binaries yet.
+  - |
+    `webauthn/assert_begin {binding}` binds a sign-in to the program's
+    text: the challenge is `SHA-256(nonce || binding)` with the plugin's
+    random nonce, and `webauthn/assert_finish` answers the verified
+    `authenticator_data`, `client_data_json`, `signature` and the `nonce`,
+    so an approval can be checked later with the public key alone.
+  - |
+    `crypto/scram_credential {secret}` takes the name of a
+    `crypto.secrets` entry in place of a literal `password`, so a password
+    the deployment provisions never passes through the program.
