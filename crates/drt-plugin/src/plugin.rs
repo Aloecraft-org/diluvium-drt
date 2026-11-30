@@ -9,9 +9,13 @@
 //!   the scope is refused. [`Pusher`] is how such a plugin says something
 //!   unprompted. [`connect`] is the first half alone, for a plugin that
 //!   drives its own loop, and [`serve_on`] and [`serve_with_on`] the
-//!   second, over a [`Connection`] obtained some other way.
-//! - Configurable values: none. Where to dial and the secret to present
-//!   are the host's, handed over as [`DIAL_FLAG`] and [`SECRET_ENV`].
+//!   second, over a [`Connection`] obtained some other way. [`run`] is
+//!   [`serve_with`] for a plugin that ships as a program of its own: it
+//!   also answers [`MANIFEST_FLAG`] by printing the manifest an [`About`]
+//!   describes. A plugin that is a `Connector` uses `served::run` instead.
+//! - Configurable values: [`MANIFEST_FLAG`]. Where to dial and the secret
+//!   to present are the host's, handed over as [`DIAL_FLAG`] and
+//!   [`SECRET_ENV`].
 //! - Fan-out: the two ways in, in [`connect`]. Dial-back when the host
 //!   passed [`DIAL_FLAG`], which is the `spawn` transport on every native
 //!   target; fd 3 otherwise, which is the `process` transport and unix
@@ -31,7 +35,8 @@
 //! full of other guests to serve. A plugin has one job and may wait on its
 //! own socket. Calls are answered one at a time, in the order they
 //! arrive; a plugin that wants to work on several at once drives its own
-//! loop over [`connect`].
+//! loop over [`connect`], or is written as a `Connector` and served by
+//! `served`, which answers each call on a thread of its own.
 //!
 //! A push is the exception to "one at a time", and the reason the stream
 //! is held as two halves: something a plugin says unprompted is said from
@@ -52,8 +57,12 @@ use crate::spawn::{DIAL_FLAG, SECRET_ENV};
 /// and was decided before the call reached the plugin.
 pub type Answer = Result<rmpv::Value, PluginError>;
 
+/// What a plugin's program is run with to print its manifest and exit,
+/// instead of serving.
+pub const MANIFEST_FLAG: &str = "--manifest";
+
 /// The writing half of the stream, shared by the replies and the pushes.
-type Writer = Arc<Mutex<Box<dyn Write + Send>>>;
+pub(crate) type Writer = Arc<Mutex<Box<dyn Write + Send>>>;
 
 /// The byte stream to the host, whichever way it was obtained.
 ///
@@ -61,8 +70,61 @@ type Writer = Arc<Mutex<Box<dyn Write + Send>>>;
 /// frames. Each `write` takes the lock for itself alone, so a plugin that
 /// also pushes from another thread writes whole frames in one call.
 pub struct Connection {
-    reader: Box<dyn Read + Send>,
-    writer: Writer,
+    pub(crate) reader: Box<dyn Read + Send>,
+    pub(crate) writer: Writer,
+}
+
+/// What a plugin says about itself, which is what its manifest states.
+///
+/// A plugin that ships as a program knows these three things and one more
+/// that only the installed copy knows: where it is. [`About::manifest`]
+/// puts them together, so nobody writes an absolute path by hand.
+pub struct About {
+    /// The family it answers: `greet` in `greet/hello`.
+    pub family: &'static str,
+    /// Whether a deployment may write it a scope (`"wiring": {"takes":
+    /// "own"}`). A plugin that says so is handed the scope, or told there
+    /// is none, before any call.
+    pub takes_scope: bool,
+    /// Whether it says things unprompted (`"pushes": true`).
+    pub pushes: bool,
+}
+
+impl About {
+    /// The manifest for this copy of the plugin: the `spawn` transport,
+    /// and `exec` naming the running program by its absolute path.
+    pub fn manifest(&self) -> io::Result<String> {
+        let exec = std::env::current_exe()?;
+        let exec = exec.to_str().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "this program's own path is not UTF-8, and a manifest is JSON",
+            )
+        })?;
+        let mut manifest = serde_json::json!({
+            "family": self.family,
+            "transport": "spawn",
+            "exec": exec,
+        });
+        if self.takes_scope {
+            manifest["wiring"] = serde_json::json!({ "takes": "own" });
+        }
+        if self.pushes {
+            manifest["pushes"] = true.into();
+        }
+        serde_json::to_string_pretty(&manifest)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
+    }
+}
+
+/// Whether this process was started to print its manifest
+/// ([`MANIFEST_FLAG`]), and if so, print it.
+pub(crate) fn printed_manifest(about: &About) -> io::Result<bool> {
+    if !std::env::args().any(|a| a == MANIFEST_FLAG) {
+        return Ok(false);
+    }
+    println!("{}", about.manifest()?);
+    Ok(true)
 }
 
 /// What the host said before any call: the scope the deployment wrote for
@@ -83,7 +145,7 @@ pub struct Hello {
 /// to. Cheap to clone and safe to use from any thread.
 #[derive(Clone)]
 pub struct Pusher {
-    writer: Writer,
+    pub(crate) writer: Writer,
 }
 
 impl Pusher {
@@ -134,6 +196,26 @@ where
     H: FnMut(&str, Option<rmpv::Value>) -> Answer,
 {
     serve_with_on(&mut connect()?, init)
+}
+
+/// Be a plugin that ships as a program of its own: print the manifest
+/// when run with [`MANIFEST_FLAG`], and otherwise [`serve_with`].
+///
+/// ```sh
+/// drt-plugin-greet --manifest > greet.plugin.json
+/// ```
+///
+/// is how a deployment gets a manifest whose `exec` is right for the
+/// machine it is on.
+pub fn run<I, H>(about: &About, init: I) -> io::Result<()>
+where
+    I: FnOnce(Hello) -> Result<H, PluginError>,
+    H: FnMut(&str, Option<rmpv::Value>) -> Answer,
+{
+    if printed_manifest(about)? {
+        return Ok(());
+    }
+    serve_with(init)
 }
 
 /// Obtain the stream the host offered this process.
@@ -280,7 +362,7 @@ where
 
 /// One whole frame onto the shared writer, under its lock from the first
 /// byte to the flush, so a reply and a push never interleave.
-fn send<T: serde::Serialize>(writer: &Writer, frame: &T) -> io::Result<()> {
+pub(crate) fn send<T: serde::Serialize>(writer: &Writer, frame: &T) -> io::Result<()> {
     let bytes = frame::encode(frame)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
     let mut writer = writer.lock().map_err(|_| poisoned())?;
@@ -367,6 +449,38 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn the_manifest_a_plugin_prints_is_one_the_host_reads() {
+        let about = About {
+            family: "greet",
+            takes_scope: true,
+            pushes: true,
+        };
+        let manifest = crate::manifest::Manifest::parse(about.manifest().unwrap().as_bytes())
+            .expect("the host reads it");
+        assert_eq!(manifest.family, "greet");
+        assert_eq!(manifest.transport, crate::manifest::Transport::Spawn);
+        assert_eq!(manifest.wiring, crate::manifest::Wiring::Own);
+        assert!(manifest.pushes);
+        // `exec` is this program, by the absolute path the host insists on.
+        let exec = manifest.exec.expect("an exec");
+        assert_eq!(
+            std::path::Path::new(&exec),
+            std::env::current_exe().unwrap()
+        );
+
+        // And a plugin that takes nothing and says nothing declares neither.
+        let plain = About {
+            family: "greet",
+            takes_scope: false,
+            pushes: false,
+        };
+        let manifest =
+            crate::manifest::Manifest::parse(plain.manifest().unwrap().as_bytes()).unwrap();
+        assert_eq!(manifest.wiring, crate::manifest::Wiring::None);
+        assert!(!manifest.pushes);
     }
 
     /// A connection with the host's bytes already in it.

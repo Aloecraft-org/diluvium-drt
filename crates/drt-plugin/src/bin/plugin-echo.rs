@@ -31,6 +31,8 @@
 //!   instance from another. Which is the only way to check scope: `root`
 //!   means two callers get one pid back and `node` means they get two.
 //! - `echo/fail` — answer with a `plugin`-class error.
+//! - `echo/sentence` — the same with no code, as a connector served as a
+//!   plugin fails: the message is the whole of what the guest reads.
 //! - `drt/hello` — the host handing over a scope. Kept, and refused when
 //!   the scope is the word `refuse`, so a test can see both answers.
 //! - `echo/scope` — answer with whether a hello arrived and the scope it
@@ -145,6 +147,9 @@ fn answer<C: Read + Write + ?Sized>(
                 code: "asked_to_fail".into(),
                 message: "the fixture was asked to fail".into(),
             },
+        },
+        "echo/sentence" => ReplyBody::Err {
+            error: PluginError::failed("", "the fixture was asked to fail in a sentence"),
         },
         "echo/notify" | "echo/end" => {
             let push = if request.target == "echo/end" {
