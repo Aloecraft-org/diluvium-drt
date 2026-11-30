@@ -40,24 +40,7 @@ pub mod listen;
 /// `require` for a sealed guest: modules resolved by the host before the
 /// program runs, looked up by the guest, and never a file the guest opens.
 pub mod modules;
-/// `drt netcheck`: the NAT diagnostic. The verdict table is pure and
-/// always compiled; the measurements that need STUN are behind `stun`.
-pub mod netcheck;
-/// The terminal a `{"prompt": ..}` secret is read from, and the refusal
-/// when there is none.
-pub mod prompt;
-/// The reflect fetch `drt netcheck --reflect` uses. Behind `netcheck`
-/// because it is the half that links a TLS stack.
-#[cfg(feature = "netcheck")]
-pub mod reflect;
-#[cfg(feature = "relay")]
-pub mod relay;
 pub mod repl;
-/// PEM trust anchors named with `--extra-root`, shared by every verb that
-/// dials TLS from a flag. Behind either feature that has one, because both
-/// carry the TLS stack it needs.
-#[cfg(any(feature = "tunnel", feature = "netcheck", feature = "p2p"))]
-pub mod roots;
 pub mod run;
 pub mod runtime;
 /// The config blocks `drt start` runs beside the program, as one table.
@@ -66,8 +49,6 @@ pub mod start;
 /// Programs this binary carries, reached as `stdlib:<name>`. They run with no
 /// root, no cache and no dollup, which is the whole reason they exist.
 pub mod stdlib;
-#[cfg(feature = "stun")]
-pub mod stun;
 /// One installed filesystem and one lock, shared by every test here that
 /// needs a root without a disk. `install` is process-wide, so a per-module
 /// lock is not one.
@@ -93,15 +74,39 @@ pub mod p2p;
 pub mod kv;
 #[cfg(feature = "tunnel")]
 pub mod tunnel;
-#[cfg(feature = "turn")]
-pub mod turn;
-#[cfg(feature = "wireguard")]
-pub mod userspace;
 // The WebRTC host inside `drt start` (doc/BrowserAccess.md).
 /// The verbs a profile may leave out as one table, and the clap glue that
 /// makes each row an ordinary subcommand.
 pub mod verbs;
 #[cfg(feature = "webrtc")]
 pub mod webrtc;
+
+// The network services and their verbs live in `drt-net`, and the terminal
+// prompt in `drt-platform`. They keep the paths they had here, so
+// `services::SERVICES`, `verbs::VERBS`, the modules that call them and the
+// tests under `tests/` name them as before.
+
+/// `drt netcheck`: the NAT diagnostic. The verdict table is pure and
+/// always compiled; the measurements that need STUN are behind `stun`.
+pub use drt_net::netcheck;
+/// The reflect fetch `drt netcheck --reflect` uses.
+#[cfg(feature = "netcheck")]
+pub use drt_net::reflect;
+#[cfg(feature = "relay")]
+pub use drt_net::relay;
+/// PEM trust anchors named with `--extra-root`, shared by every verb that
+/// dials TLS from a flag. Behind each feature that has one, because all
+/// three carry the TLS stack it needs.
+#[cfg(any(feature = "tunnel", feature = "netcheck", feature = "p2p"))]
+pub use drt_net::roots;
+#[cfg(feature = "stun")]
+pub use drt_net::stun;
+#[cfg(feature = "turn")]
+pub use drt_net::turn;
 #[cfg(feature = "wireguard")]
-pub mod wireguard;
+pub use drt_net::userspace;
+#[cfg(feature = "wireguard")]
+pub use drt_net::wireguard;
+/// The terminal a `{"prompt": ..}` secret is read from, and the refusal
+/// when there is none.
+pub use drt_platform::prompt;

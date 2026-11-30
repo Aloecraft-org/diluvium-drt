@@ -20,6 +20,10 @@
 //!   starts, owned as one and swept as one. Native only -- neither wasm
 //!   target has a process API -- so a caller that spawns is gated on the
 //!   platform rather than told no at runtime.
+//! - `prompt` (feature `prompt`): `terminal`, the prompter a
+//!   `{"prompt": ..}` secret is read with, and the refusal when there is
+//!   no terminal. The read itself needs the `terminal` feature and a
+//!   native target; without it every prompt is refused by name.
 //! - [`detect`]: which of the three this build is.
 //! - `aloelite` (feature `aloelite`, not in a page): `AloeliteFs`, an
 //!   aloelite volume as a [`fs::Backend`].
@@ -50,6 +54,11 @@ pub mod privilege;
 /// the capability exists and was withheld.
 #[cfg(any(unix, windows))]
 pub mod process;
+/// The terminal a `{"prompt": ..}` secret is read from, and the refusal
+/// when there is none. Behind `prompt` because it names `drt-config`'s
+/// `Echo`, which a connector that only wants a clock has no use for.
+#[cfg(feature = "prompt")]
+pub mod prompt;
 pub mod stdio;
 
 /// The three platforms this crate knows.
