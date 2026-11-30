@@ -4,9 +4,6 @@
 /// Everything before a deployment's first step: find the root, resolve, gate
 /// on consent, wire. The one place drt-config, drt_root and the gate meet.
 pub mod boot;
-// The `bridge` block: websockify's job, WebSockets in, one TCP target out.
-#[cfg(feature = "bridge")]
-pub mod bridge;
 /// The command surface, parsed and assembled once for every host.
 pub mod cli;
 pub mod config;
@@ -40,24 +37,7 @@ pub mod listen;
 /// `require` for a sealed guest: modules resolved by the host before the
 /// program runs, looked up by the guest, and never a file the guest opens.
 pub mod modules;
-/// `drt netcheck`: the NAT diagnostic. The verdict table is pure and
-/// always compiled; the measurements that need STUN are behind `stun`.
-pub mod netcheck;
-/// The terminal a `{"prompt": ..}` secret is read from, and the refusal
-/// when there is none.
-pub mod prompt;
-/// The reflect fetch `drt netcheck --reflect` uses. Behind `netcheck`
-/// because it is the half that links a TLS stack.
-#[cfg(feature = "netcheck")]
-pub mod reflect;
-#[cfg(feature = "relay")]
-pub mod relay;
 pub mod repl;
-/// PEM trust anchors named with `--extra-root`, shared by every verb that
-/// dials TLS from a flag. Behind either feature that has one, because both
-/// carry the TLS stack it needs.
-#[cfg(any(feature = "tunnel", feature = "netcheck", feature = "p2p"))]
-pub mod roots;
 pub mod run;
 pub mod runtime;
 /// The config blocks `drt start` runs beside the program, as one table.
@@ -66,8 +46,6 @@ pub mod start;
 /// Programs this binary carries, reached as `stdlib:<name>`. They run with no
 /// root, no cache and no dollup, which is the whole reason they exist.
 pub mod stdlib;
-#[cfg(feature = "stun")]
-pub mod stun;
 /// One installed filesystem and one lock, shared by every test here that
 /// needs a root without a disk. `install` is process-wide, so a per-module
 /// lock is not one.
@@ -85,23 +63,91 @@ pub mod ldap;
 // The one resolution per process of an xmpp scope's password.
 #[cfg(feature = "connector-xmpp")]
 pub mod xmpp;
-// `drt p2p`: one verb for peer-to-peer sessions (doc/P2P.md).
+// `drt p2p`: one verb for peer-to-peer sessions (doc/P2P.md). `drt-p2p`'s,
+// with this crate as the runtime behind it, and `--match`, which runs a
+// deployment and so stays here.
 #[cfg(feature = "p2p")]
 pub mod p2p;
 // `drt kv`: the signalling server's kv store (doc/DRT-Signalling.md §10).
 #[cfg(feature = "p2p")]
 pub mod kv;
-#[cfg(feature = "tunnel")]
-pub mod tunnel;
-#[cfg(feature = "turn")]
-pub mod turn;
-#[cfg(feature = "wireguard")]
-pub mod userspace;
 // The WebRTC host inside `drt start` (doc/BrowserAccess.md).
 /// The verbs a profile may leave out as one table, and the clap glue that
 /// makes each row an ordinary subcommand.
 pub mod verbs;
 #[cfg(feature = "webrtc")]
 pub mod webrtc;
+
+// The network services and their verbs live in `drt-net`, and the terminal
+// prompt in `drt-platform`. They keep the paths they had here, so
+// `services::SERVICES`, `verbs::VERBS`, the modules that call them and the
+// tests under `tests/` name them as before.
+
+/// `drt netcheck`: the NAT diagnostic. The verdict table is pure and
+/// always compiled; the measurements that need STUN are behind `stun`.
+pub use drt_net::netcheck;
+/// The reflect fetch `drt netcheck --reflect` uses.
+#[cfg(feature = "netcheck")]
+pub use drt_net::reflect;
+#[cfg(feature = "relay")]
+pub use drt_net::relay;
+/// PEM trust anchors named with `--extra-root`, shared by every verb that
+/// dials TLS from a flag. Behind each feature that has one, because all
+/// three carry the TLS stack it needs.
+#[cfg(any(feature = "tunnel", feature = "netcheck", feature = "p2p"))]
+pub use drt_net::roots;
+#[cfg(feature = "stun")]
+pub use drt_net::stun;
+#[cfg(feature = "turn")]
+pub use drt_net::turn;
 #[cfg(feature = "wireguard")]
-pub mod wireguard;
+pub use drt_net::userspace;
+#[cfg(feature = "wireguard")]
+pub use drt_net::wireguard;
+/// The terminal a `{"prompt": ..}` secret is read from, and the refusal
+/// when there is none.
+pub use drt_platform::prompt;
+
+// `bridge` and `tunnel` live in `drt-p2p` with the p2p roles they are
+// knotted to. Each keeps its path here. The functions written out below
+// are the ones that can run as `drt p2p`, so they name this runtime first
+// (`p2p::install`); a build without `p2p` has nothing to name.
+
+/// The `bridge` block: websockify's job, WebSockets in, one target out.
+#[cfg(feature = "bridge")]
+pub mod bridge {
+    pub use drt_p2p::bridge::*;
+
+    /// [`drt_p2p::bridge::service`], the `bridge` block under `drt start`.
+    /// A bridge whose target is a peer opens it as `drt p2p` would.
+    pub fn service(
+        config: &drt_config::RootConfig,
+    ) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+        #[cfg(feature = "p2p")]
+        crate::p2p::install();
+        drt_p2p::bridge::service(config)
+    }
+}
+
+/// `drt tunnel`, and the `tunnel` block.
+#[cfg(feature = "tunnel")]
+pub mod tunnel {
+    pub use drt_p2p::tunnel::*;
+
+    /// [`drt_p2p::tunnel::verb`]. Every mode of `drt tunnel` with a `drt
+    /// p2p` form runs as that.
+    pub fn verb(args: &Verb, config: &drt_config::RootConfig) -> std::process::ExitCode {
+        #[cfg(feature = "p2p")]
+        crate::p2p::install();
+        drt_p2p::tunnel::verb(args, config)
+    }
+
+    /// [`drt_p2p::tunnel::service`], the `tunnel` block under `drt start`.
+    pub fn service(
+        config: &drt_config::RootConfig,
+    ) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+        #[cfg(feature = "p2p")]
+        crate::p2p::install();
+        drt_p2p::tunnel::service(config)
+    }
+}

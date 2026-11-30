@@ -49,7 +49,7 @@ it has consumers.
 
 The spec's rule that an absent port is *never zero* is kept on the wire: an
 `EdgeView` without `x-real-port` is `"port": null`, and the test asserts
-it. `crates/drt/src/netcheck.rs`,
+it. `crates/drt-net/src/netcheck.rs`,
 `the_json_form_carries_the_evidence_as_structured_pairs`.
 
 ### §2 `netcheck --udp-port N` — `landed`

@@ -26,24 +26,19 @@ httparse = { version = "1", optional = true }
 # and `.host.lua` config evaluation both speak them, and config loading is
 # not optional, so neither is this.
 rmpv = { workspace = true }
-# The tunnel: SSH over WSS as a dumb pipe (see src/tunnel.rs). tokio and
-# ego-transport ride the `tunnel` feature, which `full` carries.
-ego_transport = { workspace = true, optional = true }
+# The WireGuard device and its allowed-ips type. The code that uses them
+# is `drt-net`'s; they are named here because `tests/wireguard.rs` drives a
+# second device by hand, and a dev-dependency cannot be optional.
 gotatun = { workspace = true, optional = true }
 # The WebRTC host (src/webrtc.rs, doc/BrowserAccess.md): str0m and the Wisp
 # server, in their own crate so the protocol pieces test without a deployment.
 drt-rtc = { workspace = true, optional = true }
+# The TURN client `tests/turn.rs` and `tests/wireguard.rs` allocate
+# through, and the userspace stack the WireGuard test stands a peer on. As
+# above: `drt-net` links them, and they are named here for the tests.
 turn = { version = "0.17", optional = true }
 webrtc-util = { version = "0.17", optional = true }
 ipnetwork = { workspace = true, optional = true }
-# The userspace IP side of the WireGuard device (src/userspace.rs): a
-# TCP/IP stack inside the process, on the far end of the channel pair the
-# tests already drive gotatun with, so `mode = "userspace"` needs no
-# interface and no privilege. Pure Rust, no C, so doc/WireGuard.md §3's
-# "no new toolchain" holds. `std` for heap-backed socket buffers, `async`
-# for the wakers the pump waits on, `medium-ip` because what crosses the
-# channels is raw IP with nothing framed around it, and both families
-# because `wireguard_mapping.local` already reports both.
 smoltcp = { version = "0.14", default-features = false, features = ["std", "alloc", "async", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp"], optional = true }
 base64 = { version = "0.22", optional = true }
 # The relay's WebSocket stack. Host-side machinery takes the right Rust
@@ -73,11 +68,17 @@ serde = { workspace = true }
 # The reflect fetch's TLS. Pinned to what `connectors/rest` already builds,
 # so `full` links one stack rather than two and `netcheck` costs it nothing.
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
-webpki-roots = { version = "0.26", optional = true }
 drt-config = { workspace = true }
 # The program and config loader read through the platform filesystem, so
 # a page can seed what `drt run app.dlua` opens (doc/Wasm.md D5).
-drt-platform = { workspace = true }
+drt-platform = { workspace = true, features = ["prompt"] }
+# The network services and their verbs: STUN, TURN, the relay, WireGuard,
+# netcheck. Always here, because the `Service` trait and netcheck's verdict
+# table are; each service is behind the feature of the same name below.
+drt-net = { workspace = true }
+# `drt p2p`, `drt tunnel` and the `bridge` block: the transport, with this
+# crate as the runtime behind it (src/p2p.rs).
+drt-p2p = { workspace = true, optional = true }
 drt-caps = { workspace = true }
 drt-hostcall = { workspace = true }
 drt-connector = { workspace = true }
@@ -164,13 +165,6 @@ jsonwebtoken = { version = "11", default-features = false, features = ["rust_cry
 # tests/jwks.rs and tests/topics_jwt.rs write Ed25519 keys as PKCS#8 PEM.
 base64 = "0.22"
 
-# A `{"prompt": "hidden"}` secret's blind read (`src/prompt.rs`), on the
-# controlling terminal. Already in the tree with `cli` off wasm, through
-# ego_cli, which gates it the same way: crossterm does not build for
-# wasm32, and a page or a wasip2 module has no terminal to read.
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-crossterm = { version = "0.29", optional = true }
-
 [target.'cfg(unix)'.dev-dependencies]
 # `drt ssh` and the REPL's `:ssh` under a pseudo-terminal, against OpenSSH
 # (tests/ssh_cli.rs): openpty and the window-size ioctl.
@@ -227,7 +221,7 @@ web = ["connector-time", "connector-fs", "connector-crypto", "connector-aloecryp
 #
 # A pipe is never edited either way -- `drt repl < script.dlua` keeps the
 # plain reader, whose prompts go to stderr so that redirect stays clean.
-cli = ["dep:ego_cli", "dep:futures-executor", "dep:crossterm"]
+cli = ["dep:ego_cli", "dep:futures-executor", "drt-platform/terminal"]
 connector-time = ["dep:drt-connector-time"]
 connector-ssh = ["dep:drt-connector-ssh", "runtime"]
 # `drt start`'s `ssh` listener: the REPL over SSH (SPEC.md §9), on
@@ -326,25 +320,25 @@ listen = ["dep:httparse"]
 # `drt tunnel`: the stdio<->WSS bridge (ProxyCommand shape) and the
 # WS->TCP listener half. In `full` beside `ssh` — the NAT-traversal story
 # is a server-and-CLI concern, not a notebook's.
-tunnel = ["bridge", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util", "dep:tokio-rustls", "dep:webpki-roots"]
+tunnel = ["bridge", "drt-p2p/tunnel", "drt-net/roots", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util", "dep:tokio-rustls"]
 # The `bridge` block: a websockify-style WebSocket to TCP bridge in front of
 # one target, for a page whose sockets are WebSockets (FreeRDP's wasm
 # build). `tunnel --listen` is its accept loop and every tunnel mode its
 # splice. Depends on `listen` for the reason `relay` does: `drt start` runs
 # its loop only there.
-bridge = ["listen", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util"]
+bridge = ["listen", "dep:drt-p2p", "drt-p2p/bridge", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util"]
 # `drt p2p` (doc/P2P.md): one verb for peer-to-peer sessions. The caller and
 # the serving side are `webrtc`'s host and caller; the REPL default is
 # `sshd`'s server; `--relay wss://` and `--park wss://` are `tunnel`'s legs;
 # `--match` runs a deployment, so `listen`. In `full` beside them all.
-p2p = ["webrtc", "sshd", "tunnel", "listen", "dep:base64"]
+p2p = ["webrtc", "sshd", "tunnel", "listen", "drt-p2p/p2p", "dep:base64"]
 # `drt turn`, and the `turn` block inside `drt start`: the TURN relay for
-# the peers `stun` says cannot punch (src/turn.rs). Beside `stun` in
-# `full`, on ego-transport's server, for `stun`'s reasons and the ssh
+# the peers `stun` says cannot punch (`crates/drt-net/src/turn.rs`).
+# Beside `stun` in `full`, on ego-transport's server, for `stun`'s reasons and the ssh
 # connector's -- the protocol is stateful and authenticated, and a relay
 # with a bug in either is an open one, so it is the maintained
 # implementation and not a second copy.
-turn = ["dep:ego_transport", "dep:tokio"]
+turn = ["drt-net/turn", "dep:tokio"]
 # A TURN *client*, which nothing this crate ships needs and `tests/turn.rs`
 # does: it allocates through a real client to prove DRT's server admits a
 # credential this deployment minted and refuses a forged one.
@@ -356,9 +350,9 @@ turn = ["dep:ego_transport", "dep:tokio"]
 # only its tests use. `wireguard` names it too -- its TURN fallback uses the
 # same client at runtime -- so the crates are declared once and both callers
 # say what they want by name.
-turn-client = ["dep:turn", "dep:webrtc-util"]
+turn-client = ["drt-net/turn-client", "dep:turn", "dep:webrtc-util"]
 # `drt wg`, and the `wireguard` block inside `drt start`: a WireGuard peer
-# in the process (src/wireguard.rs), on Mullvad's gotatun. In `full` beside
+# in the process (`crates/drt-net/src/wireguard.rs`), on Mullvad's gotatun. In `full` beside
 # `stun` and `turn`, because it is the rung above both -- `netcheck` says
 # whether a hole can be punched, `stun` measures the mapping, and this is
 # what carries traffic through the hole once it is open.
@@ -367,8 +361,8 @@ turn-client = ["dep:turn", "dep:webrtc-util"]
 # is not: a WireGuard implementation with a bug in its handshake or its
 # nonce handling is not a slow tunnel, it is an open one.
 # `dep:turn`/`dep:webrtc-util` are the TURN client the device falls back
-# through when `stun` says this NAT cannot be punched (src/wireguard.rs,
-# "the UDP transport"). webrtc-rs's, and the same crate the `turn` tests
+# through when `stun` says this NAT cannot be punched (`drt-net`'s
+# wireguard.rs, "the UDP transport"). webrtc-rs's, and the same crate the `turn` tests
 # allocate through, so the server DRT serves and the client it dials are
 # one implementation's two halves.
 #
@@ -376,7 +370,7 @@ turn-client = ["dep:turn", "dep:webrtc-util"]
 # sub-feature of it: a `wireguard-userspace` nobody enables is the mode
 # nobody has, and the user who needs it is the one holding the release
 # binary.
-wireguard = ["dep:gotatun", "dep:ipnetwork", "dep:base64", "dep:tokio", "turn-client", "dep:smoltcp"]
+wireguard = ["drt-net/wireguard", "dep:gotatun", "dep:ipnetwork", "dep:base64", "dep:tokio", "turn-client", "dep:smoltcp"]
 # The core's numeric tier: typed arrays, their kernels, and the vendored
 # libm that makes float results the same bits on every target. In `full`
 # and `web` by the owner's decision of 2026-09-24 (doc/Plan-0.8.0.md §0.1),
@@ -395,12 +389,12 @@ webrtc = ["dep:drt-rtc", "dep:tokio"]
 # Depends on `listen` because the relay's control plane rides the same
 # queue bridge, and `drt start` only runs that loop when listeners exist.
 # Without this a relay+no-listen build would start and silently not serve.
-relay = ["listen", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util"]
+relay = ["listen", "drt-net/relay", "dep:tokio"]
 # `drt stun`: the STUN binding server. The protocol is ego-transport's
 # (`ego_transport::stun`); this is the wiring. UDP and stateless, so
 # unlike the relay it needs no listener and no WebSocket stack — just a
 # runtime to own the socket.
-stun = ["dep:tokio", "dep:ego_transport"]
+stun = ["drt-net/stun", "drt-p2p?/stun", "dep:tokio"]
 # `drt netcheck`, the verb. Its own feature rather than riding `stun`,
 # because asking a reflect edge means an HTTP client and a TLS stack and the
 # STUN *server* has no business carrying either -- the server is the thing a
@@ -413,4 +407,4 @@ stun = ["dep:tokio", "dep:ego_transport"]
 #
 # Priced and accepted: a `--features stun` build has the STUN server and no
 # longer has the verb.
-netcheck = ["stun", "dep:tokio-rustls", "dep:webpki-roots"]
+netcheck = ["stun", "drt-net/netcheck"]

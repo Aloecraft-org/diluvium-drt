@@ -268,6 +268,100 @@ fn an_unbound_sign_in_answers_the_evidence_and_no_nonce() {
     assert_ne!(text(&done, "client_data_json"), "");
 }
 
+/// One registration and one sign-in under `user_verification`, by an
+/// authenticator that verifies its user or one that only feels a touch:
+/// whether it enrolled, and what the sign-in said of the user.
+fn enrol_and_sign_in(user_verification: Option<&str>, verifies: bool) -> Option<bool> {
+    let extra = user_verification
+        .map(|word| vec![("user_verification", word.into())])
+        .unwrap_or_default();
+    let c = drt_plugin_webauthn::wire(Some(&scope(extra))).expect("the scope wires");
+    let mut key = SoftPasskey::new(verifies);
+    let begun = register_begin(&c);
+    let options = text(&begun, "options");
+    if let Some(word) = user_verification {
+        let asked: serde_json::Value = serde_json::from_str(&options).unwrap();
+        assert_eq!(
+            asked["publicKey"]["authenticatorSelection"]["userVerification"],
+            word
+        );
+    }
+    // An authenticator that cannot do what the options require declines,
+    // as a real key does, and nothing reaches the plugin.
+    let made = key
+        .do_registration(url(ORIGIN), serde_json::from_str(&options).unwrap())
+        .ok()?;
+    let response = serde_json::to_string(&made).unwrap();
+    let done = finish(&c, "webauthn/register_finish", &begun, &response);
+    assert!(valid(&done), "{done}");
+    let begun = assert_begin(&c, &text(&done, "credential"));
+    let response = sign(&mut key, ORIGIN, &text(&begun, "options"));
+    let signed = finish(&c, "webauthn/assert_finish", &begun, &response);
+    assert!(valid(&signed), "{signed}");
+    get(&signed, "user_verified").as_bool()
+}
+
+/// The deployment chooses how much an authenticator must know its user.
+#[test]
+fn user_verification_is_the_scopes_to_relax() {
+    // Required, which is also what no word means: a key that cannot
+    // verify its user does not enrol.
+    assert_eq!(enrol_and_sign_in(None, true), Some(true));
+    assert_eq!(enrol_and_sign_in(None, false), None);
+    assert_eq!(enrol_and_sign_in(Some("required"), false), None);
+    // Preferred and discouraged: it enrols with a touch, and the sign-in
+    // says the user was not verified.
+    assert_eq!(enrol_and_sign_in(Some("preferred"), false), Some(false));
+    assert_eq!(enrol_and_sign_in(Some("discouraged"), false), Some(false));
+    // The software key verifies only when it must, so a key that could
+    // have verified is seen to enrol and nothing is said of the flag.
+    assert!(enrol_and_sign_in(Some("preferred"), true).is_some());
+}
+
+/// A credential enrolled with a touch does not sign in where verification
+/// is required, and a bound sign-in works for a security key too.
+#[test]
+fn a_touch_only_credential_meets_a_deployment_that_requires_more() {
+    let relaxed = drt_plugin_webauthn::wire(Some(&scope(vec![(
+        "user_verification",
+        "preferred".into(),
+    )])))
+    .unwrap();
+    let mut key = SoftPasskey::new(false);
+    let begun = register_begin(&relaxed);
+    let response = create(&mut key, ORIGIN, &text(&begun, "options"));
+    let enrolled = finish(&relaxed, "webauthn/register_finish", &begun, &response);
+    let credential = text(&enrolled, "credential");
+
+    let bound = call(
+        &relaxed,
+        "webauthn/assert_begin",
+        map(vec![
+            (
+                "credentials",
+                rmpv::Value::Array(vec![credential.as_str().into()]),
+            ),
+            ("binding", "request 7: deny".into()),
+        ]),
+    )
+    .unwrap();
+    let response = sign(&mut key, ORIGIN, &text(&bound, "options"));
+    let done = finish(&relaxed, "webauthn/assert_finish", &bound, &response);
+    assert!(valid(&done), "{done}");
+    assert_eq!(base64url_decode(&text(&done, "nonce")).len(), 32);
+
+    let strict = wired();
+    // The key declines the strict options itself. Its answer to the
+    // relaxed ones, offered for the strict challenge, is refused here.
+    let begun = assert_begin(&strict, &credential);
+    let strict_options = serde_json::from_str(&text(&begun, "options")).unwrap();
+    assert!(key.do_authentication(url(ORIGIN), strict_options).is_err());
+    let again = assert_begin(&relaxed, &credential);
+    let response = sign(&mut key, ORIGIN, &text(&again, "options"));
+    let refused = finish(&strict, "webauthn/assert_finish", &begun, &response);
+    assert!(!valid(&refused), "{refused}");
+}
+
 #[test]
 fn a_challenge_is_used_once() {
     let c = wired();
@@ -380,6 +474,10 @@ fn the_scope_is_a_relying_party_or_it_is_refused() {
     assert!(refused(Some(Scope(map(vec![("rp_id", RP_ID.into())])))).contains("origins is a list"));
     assert!(refused(Some(scope(vec![("relay", true.into())]))).contains("does not take 'relay'"));
     assert!(refused(Some(scope(vec![("challenge_ttl", 5.into())]))).contains("10..3600"));
+    assert!(
+        refused(Some(scope(vec![("user_verification", "optional".into())])))
+            .contains("required, preferred or discouraged")
+    );
     // An origin that is not under the rp_id, first or later in the list.
     let origins = |list: Vec<&str>| {
         Scope(map(vec![

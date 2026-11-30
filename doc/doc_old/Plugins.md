@@ -110,7 +110,9 @@ dispatch path would be the second runtime the README forbids.
 A family has one answerer in a given build. A build that carries a
 builtin refuses a plugin of the same name; a build that lacks it accepts
 one, which is how `plugins/xmpp` (`drt-plugin-xmpp`) serves `xmpp` to a
-`drt` built without that connector.
+`drt` built without that connector. A family no build carries, such as
+`aloelite` (`plugins/aloelite`, `drt-plugin-aloelite`: aloelite's Mount
+API on one volume file), is accepted by any build with `plugins`.
 
 The distinction shows in three places and nowhere in behaviour:
 

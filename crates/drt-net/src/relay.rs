@@ -671,7 +671,7 @@ impl RelayBridge {
     }
 }
 
-impl crate::services::Service for RelayBridge {
+impl crate::Service for RelayBridge {
     // Answers first: a question asked last pass is waiting, and a caller
     // is holding a socket open for it.
     fn collect(&mut self, pop: &mut dyn FnMut(&str) -> Option<Vec<u8>>) {
@@ -684,9 +684,7 @@ impl crate::services::Service for RelayBridge {
 }
 
 /// The `relay` block under `drt start`, if the config names one.
-pub fn service(
-    config: &drt_config::RootConfig,
-) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+pub fn service(config: &drt_config::RootConfig) -> Result<Option<Box<dyn crate::Service>>, String> {
     match &config.relay {
         Some(cfg) => Ok(Some(Box::new(RelayBridge::start(cfg.clone())?))),
         None => Ok(None),

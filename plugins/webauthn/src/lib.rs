@@ -20,13 +20,15 @@
 //!   at once; [`USER_NAMESPACE`], which a user id that is not a UUID is
 //!   hashed under.
 //! - Fan-out: [`CALLS`], call name to function; [`Pending`], the two kinds
-//!   of ceremony a `challenge_id` can name.
+//!   of ceremony a `challenge_id` can name; [`VERIFICATIONS`], the scope's
+//!   `user_verification` word to which of the library's two credential
+//!   kinds serves it.
 //!
 //! ## The scope is the relying party
 //!
 //! ```text
 //! {"rp_id": "example.com", "origins": ["https://pass.example.com"],
-//!  "rp_name": "Example", "challenge_ttl": 300}
+//!  "rp_name": "Example", "challenge_ttl": 300, "user_verification": "required"}
 //! ```
 //!
 //! `rp_id` and `origins` are required, and they are the deployment's to
@@ -35,6 +37,23 @@
 //! must be the `rp_id` or a subdomain of it. `rp_name` is what an
 //! authenticator shows (the `rp_id` when absent), and `challenge_ttl` is in
 //! seconds.
+//!
+//! `user_verification` is how much the authenticator must know its user,
+//! and it is the deployment's choice for every ceremony:
+//!
+//! - `required` (the default): a PIN or a biometric every time. These are
+//!   passkeys, and an authenticator that cannot verify its user cannot
+//!   enrol.
+//! - `preferred`: verified when the authenticator can, so a security key
+//!   with no PIN enrols with a touch. A credential that verified its user
+//!   when it enrolled must do so at every sign-in after.
+//! - `discouraged`: a touch is enough and no PIN is asked for. This proves
+//!   the key was present and nothing about who held it.
+//!
+//! `assert_finish` answers `user_verified` either way, so a program can
+//! still ask more of one decision than of another. The stored `credential`
+//! text has one shape under all three; a credential enrolled without
+//! verification does not sign in to a deployment that requires it.
 //!
 //! ## What the program holds, and what it does not
 //!
@@ -83,9 +102,8 @@
 //!
 //! ## Limits
 //!
-//! - Passkeys only: user verification is required, attestation is `none`
-//!   (no authenticator model is checked), algorithms are the library's
-//!   (ES256, and what else it offers).
+//! - Attestation is `none` (no authenticator model is checked), and the
+//!   algorithms are the library's (ES256, and what else it offers).
 //! - One plugin process serves one instance, so a `begin` and its `finish`
 //!   are the same instance's calls, and a restart forgets every open
 //!   ceremony. A user starts again.
@@ -104,8 +122,9 @@ use drt_caps::{Scope, ScopeType};
 use drt_connector::{CallError, CallResult, Connector};
 use drt_plugin::plugin::About;
 use webauthn_rs::prelude::{
-    CredentialID, Passkey, PasskeyAuthentication, PasskeyRegistration, PublicKeyCredential,
-    RegisterPublicKeyCredential, Url, Uuid,
+    AuthenticationResult, CredentialID, Passkey, PasskeyAuthentication, PasskeyRegistration,
+    PublicKeyCredential, RegisterPublicKeyCredential, SecurityKey, SecurityKeyAuthentication,
+    SecurityKeyRegistration, Url, Uuid,
 };
 use webauthn_rs::{Webauthn, WebauthnBuilder};
 
@@ -155,10 +174,38 @@ const CALLS: &[(&str, Call)] = &[
     ("webauthn/assert_finish", assert_finish),
 ];
 
+/// The scope's `user_verification` words. `required` is served by the
+/// library's passkey calls, which insist on verification; the other two
+/// by its security-key calls, which do not.
+const VERIFICATIONS: &[(&str, Verification)] = &[
+    ("required", Verification::Required),
+    ("preferred", Verification::Preferred),
+    ("discouraged", Verification::Discouraged),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Verification {
+    Required,
+    Preferred,
+    Discouraged,
+}
+
 /// The ceremony a `challenge_id` names, kept between its two calls.
 enum Pending {
-    Register(PasskeyRegistration),
-    Assert(PasskeyAuthentication, Vec<Passkey>, Option<Bound>),
+    Register(Registering),
+    Assert(Asserting, Option<Bound>),
+}
+
+/// A begun registration, of whichever kind the scope's verification asks.
+enum Registering {
+    Passkey(PasskeyRegistration),
+    Key(SecurityKeyRegistration),
+}
+
+/// A begun sign-in and the credentials it was begun with.
+enum Asserting {
+    Passkey(PasskeyAuthentication, Vec<Passkey>),
+    Key(SecurityKeyAuthentication, Vec<SecurityKey>),
 }
 
 /// What a bound sign-in was begun with.
@@ -174,10 +221,11 @@ pub fn run() -> std::io::Result<()> {
 
 /// The connector for a scope, or why that scope will not do.
 pub fn wire(scope: Option<&Scope>) -> Result<Arc<dyn Connector>, String> {
-    let (webauthn, ttl) = relying_party(scope)?;
+    let (webauthn, ttl, verification) = relying_party(scope)?;
     Ok(Arc::new(WebauthnConnector {
         webauthn,
         ttl,
+        verification,
         pending: Mutex::default(),
     }))
 }
@@ -185,6 +233,7 @@ pub fn wire(scope: Option<&Scope>) -> Result<Arc<dyn Connector>, String> {
 pub struct WebauthnConnector {
     webauthn: Webauthn,
     ttl: Duration,
+    verification: Verification,
     pending: Mutex<HashMap<String, (Instant, Pending)>>,
 }
 
@@ -194,21 +243,22 @@ struct RelyingParty;
 
 impl ScopeType for RelyingParty {
     fn describe(&self) -> &str {
-        "a relying party: {rp_id, origins, rp_name?, challenge_ttl?}"
+        "a relying party: {rp_id, origins, rp_name?, challenge_ttl?, user_verification?}"
     }
     fn validate(&self, scope: Option<&Scope>) -> Result<(), String> {
         relying_party(scope).map(|_| ())
     }
 }
 
-fn relying_party(scope: Option<&Scope>) -> Result<(Webauthn, Duration), String> {
-    const SHAPE: &str = "the webauthn plugin's scope is {rp_id, origins, rp_name?, challenge_ttl?}";
+fn relying_party(scope: Option<&Scope>) -> Result<(Webauthn, Duration, Verification), String> {
+    const SHAPE: &str = "the webauthn plugin's scope is \
+                         {rp_id, origins, rp_name?, challenge_ttl?, user_verification?}";
     let Some(Scope(scope @ rmpv::Value::Map(entries))) = scope else {
         return Err(SHAPE.into());
     };
     for (key, _) in entries {
         match key.as_str() {
-            Some("rp_id" | "origins" | "rp_name" | "challenge_ttl") => {}
+            Some("rp_id" | "origins" | "rp_name" | "challenge_ttl" | "user_verification") => {}
             other => {
                 return Err(format!(
                     "{SHAPE}; it does not take '{}'",
@@ -245,19 +295,34 @@ fn relying_party(scope: Option<&Scope>) -> Result<(Webauthn, Duration), String> 
                 )
             })?,
     };
+    let verification = match field(scope, "user_verification") {
+        None => Verification::Required,
+        Some(v) => VERIFICATIONS
+            .iter()
+            .find(|(word, _)| v.as_str() == Some(word))
+            .map(|(_, verification)| *verification)
+            .ok_or_else(|| {
+                format!("{SHAPE}; user_verification is required, preferred or discouraged")
+            })?,
+    };
     let refused = |e: webauthn_rs::prelude::WebauthnError| {
         format!("the webauthn plugin's scope is refused: {e}")
     };
     let mut builder = WebauthnBuilder::new(rp_id, &origins[0])
         .map_err(refused)?
         .rp_name(text(scope, "rp_name").unwrap_or(rp_id))
-        .timeout(Duration::from_secs(ttl));
+        .timeout(Duration::from_secs(ttl))
+        .danger_set_user_presence_only_security_keys(verification == Verification::Discouraged);
     for origin in &origins[1..] {
         // The builder checks only the first origin against the rp_id.
         WebauthnBuilder::new(rp_id, origin).map_err(refused)?;
         builder = builder.append_allowed_origin(origin);
     }
-    Ok((builder.build().map_err(refused)?, Duration::from_secs(ttl)))
+    Ok((
+        builder.build().map_err(refused)?,
+        Duration::from_secs(ttl),
+        verification,
+    ))
 }
 
 // depth: arguments and answers
@@ -313,9 +378,9 @@ fn json_arg<T: serde::de::DeserializeOwned>(
         .map_err(|e| CallError::new(format!("{call}: args.{name} does not parse: {e}")))
 }
 
-fn credential_text(passkey: &Passkey) -> rmpv::Value {
-    serde_json::to_string(passkey)
-        .expect("a passkey is plain data")
+fn credential_text(credential: &impl serde::Serialize) -> rmpv::Value {
+    serde_json::to_string(credential)
+        .expect("a credential is plain data")
         .into()
 }
 
@@ -373,7 +438,10 @@ fn bound_challenge(nonce: &[u8], binding: &str) -> Vec<u8> {
 /// one, so the state is written out, the field replaced, and read back. A
 /// library version that keeps the challenge somewhere else is refused
 /// here by name, never served unbound.
-fn bind(state: PasskeyAuthentication, challenge: &[u8]) -> Result<PasskeyAuthentication, String> {
+fn bind<S>(state: S, challenge: &[u8]) -> Result<S, String>
+where
+    S: serde::Serialize + serde::de::DeserializeOwned,
+{
     const MOVED: &str = "this build cannot bind a sign-in: webauthn-rs keeps its challenge \
                          somewhere this plugin does not know";
     let mut doc = serde_json::to_value(&state).map_err(|_| MOVED)?;
@@ -426,10 +494,17 @@ fn register_begin(c: &WebauthnConnector, args: Option<&rmpv::Value>) -> CallResu
             )))
         }
     };
-    let (options, state) = c
-        .webauthn
-        .start_passkey_registration(handle, user_name, display_name, exclude)
-        .map_err(|e| CallError::new(format!("{CALL}: {e}")))?;
+    let (options, state) = match c.verification {
+        Verification::Required => c
+            .webauthn
+            .start_passkey_registration(handle, user_name, display_name, exclude)
+            .map(|(options, state)| (options, Registering::Passkey(state))),
+        Verification::Preferred | Verification::Discouraged => c
+            .webauthn
+            .start_securitykey_registration(handle, user_name, display_name, exclude, None, None)
+            .map(|(options, state)| (options, Registering::Key(state))),
+    }
+    .map_err(|e| CallError::new(format!("{CALL}: {e}")))?;
     let options = serde_json::to_string(&options).expect("options are plain data");
     c.begun(CALL, options, Pending::Register(state))
 }
@@ -440,11 +515,21 @@ fn register_finish(c: &WebauthnConnector, args: Option<&rmpv::Value>) -> CallRes
     let Some(Pending::Register(state)) = c.take(args, CALL)? else {
         return invalid("challenge");
     };
-    match c.webauthn.finish_passkey_registration(&response, &state) {
-        Ok(passkey) => Ok(map(vec![
+    let done = match &state {
+        Registering::Passkey(state) => c
+            .webauthn
+            .finish_passkey_registration(&response, state)
+            .map(|made| (credential_id(made.cred_id()), credential_text(&made))),
+        Registering::Key(state) => c
+            .webauthn
+            .finish_securitykey_registration(&response, state)
+            .map(|made| (credential_id(made.cred_id()), credential_text(&made))),
+    };
+    match done {
+        Ok((id, credential)) => Ok(map(vec![
             ("valid", true.into()),
-            ("credential_id", credential_id(passkey.cred_id())),
-            ("credential", credential_text(&passkey)),
+            ("credential_id", id),
+            ("credential", credential),
         ])),
         Err(e) => invalid(e),
     }
@@ -458,18 +543,23 @@ fn assert_begin(c: &WebauthnConnector, args: Option<&rmpv::Value>) -> CallResult
              each the text register_finish answered"
         ))
     };
-    let passkeys: Vec<Passkey> = match field(args, "credentials") {
+    let stored: Vec<&str> = match field(args, "credentials") {
         Some(rmpv::Value::Array(items)) if (1..=CREDENTIALS_MAX).contains(&items.len()) => items
             .iter()
             .map(|item| {
                 as_text(item)
                     .filter(|t| t.len() <= JSON_MAX)
-                    .and_then(|t| serde_json::from_str(t).ok())
                     .ok_or_else(shape)
             })
             .collect::<Result<_, _>>()?,
         _ => return Err(shape()),
     };
+    fn parsed<T: serde::de::DeserializeOwned>(stored: &[&str]) -> Option<Vec<T>> {
+        stored
+            .iter()
+            .map(|t| serde_json::from_str(t).ok())
+            .collect()
+    }
     let binding = match field(args, "binding") {
         None => None,
         Some(v) => Some(
@@ -482,16 +572,35 @@ fn assert_begin(c: &WebauthnConnector, args: Option<&rmpv::Value>) -> CallResult
                 })?,
         ),
     };
-    let (mut options, mut state) = c
-        .webauthn
-        .start_passkey_authentication(&passkeys)
-        .map_err(|e| CallError::new(format!("{CALL}: {e}")))?;
+    let (mut options, mut state) = match c.verification {
+        Verification::Required => {
+            let passkeys: Vec<Passkey> = parsed(&stored).ok_or_else(shape)?;
+            c.webauthn
+                .start_passkey_authentication(&passkeys)
+                .map(|(options, state)| (options, Asserting::Passkey(state, passkeys)))
+        }
+        Verification::Preferred | Verification::Discouraged => {
+            let keys: Vec<SecurityKey> = parsed(&stored).ok_or_else(shape)?;
+            c.webauthn
+                .start_securitykey_authentication(&keys)
+                .map(|(options, state)| (options, Asserting::Key(state, keys)))
+        }
+    }
+    .map_err(|e| CallError::new(format!("{CALL}: {e}")))?;
     let bound = match binding {
         None => None,
         Some(binding) => {
             let nonce = std::mem::take(&mut options.public_key.challenge);
             let challenge = bound_challenge(&nonce, binding);
-            state = bind(state, &challenge).map_err(|e| CallError::new(format!("{CALL}: {e}")))?;
+            state = match state {
+                Asserting::Passkey(state, held) => {
+                    bind(state, &challenge).map(|state| Asserting::Passkey(state, held))
+                }
+                Asserting::Key(state, held) => {
+                    bind(state, &challenge).map(|state| Asserting::Key(state, held))
+                }
+            }
+            .map_err(|e| CallError::new(format!("{CALL}: {e}")))?;
             options.public_key.challenge = challenge;
             Some(Bound {
                 binding: binding.to_string(),
@@ -500,13 +609,13 @@ fn assert_begin(c: &WebauthnConnector, args: Option<&rmpv::Value>) -> CallResult
         }
     };
     let options = serde_json::to_string(&options).expect("options are plain data");
-    c.begun(CALL, options, Pending::Assert(state, passkeys, bound))
+    c.begun(CALL, options, Pending::Assert(state, bound))
 }
 
 fn assert_finish(c: &WebauthnConnector, args: Option<&rmpv::Value>) -> CallResult {
     const CALL: &str = "webauthn/assert_finish";
     let response: PublicKeyCredential = json_arg(args, CALL, "response")?;
-    let Some(Pending::Assert(state, passkeys, bound)) = c.take(args, CALL)? else {
+    let Some(Pending::Assert(state, bound)) = c.take(args, CALL)? else {
         return invalid("challenge");
     };
     if let Some(given) = field(args, "binding") {
@@ -514,7 +623,13 @@ fn assert_finish(c: &WebauthnConnector, args: Option<&rmpv::Value>) -> CallResul
             return invalid("binding");
         }
     }
-    let result = match c.webauthn.finish_passkey_authentication(&response, &state) {
+    let finished = match &state {
+        Asserting::Passkey(state, _) => c.webauthn.finish_passkey_authentication(&response, state),
+        Asserting::Key(state, _) => c
+            .webauthn
+            .finish_securitykey_authentication(&response, state),
+    };
+    let result: AuthenticationResult = match finished {
         Ok(result) => result,
         Err(e) => return invalid(e),
     };
@@ -539,9 +654,20 @@ fn assert_finish(c: &WebauthnConnector, args: Option<&rmpv::Value>) -> CallResul
         answer.push(("nonce", B64URL.encode(&bound.nonce).into()));
     }
     // The stored credential, again, when this assertion changed it.
-    for mut passkey in passkeys {
-        if passkey.update_credential(&result) == Some(true) {
-            answer.push(("credential", credential_text(&passkey)));
+    match state {
+        Asserting::Passkey(_, held) => {
+            for mut passkey in held {
+                if passkey.update_credential(&result) == Some(true) {
+                    answer.push(("credential", credential_text(&passkey)));
+                }
+            }
+        }
+        Asserting::Key(_, held) => {
+            for mut key in held {
+                if key.update_credential(&result) == Some(true) {
+                    answer.push(("credential", credential_text(&key)));
+                }
+            }
         }
     }
     Ok(map(answer))

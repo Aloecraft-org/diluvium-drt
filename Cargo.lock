@@ -136,9 +136,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "aloelite-api"
+version = "0.5.0"
+source = "git+https://github.com/Aloecraft-org/aloelite?rev=73f0615f24866a55150f8eab2315110902db2f30#73f0615f24866a55150f8eab2315110902db2f30"
+dependencies = [
+ "aloelite-core",
+ "serde",
+]
+
+[[package]]
 name = "aloelite-core"
 version = "0.5.0"
-source = "git+https://github.com/Aloecraft-org/aloelite?rev=b4ea3be35b9456fc24352db1b0f4b6f39cfd73bc#b4ea3be35b9456fc24352db1b0f4b6f39cfd73bc"
+source = "git+https://github.com/Aloecraft-org/aloelite?rev=73f0615f24866a55150f8eab2315110902db2f30#73f0615f24866a55150f8eab2315110902db2f30"
 dependencies = [
  "argon2 0.5.3",
  "chacha20poly1305",
@@ -1489,7 +1498,6 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "clap_complete",
- "crossterm",
  "drt-caps",
  "drt-config",
  "drt-connector",
@@ -1509,6 +1517,8 @@ dependencies = [
  "drt-connector-ws",
  "drt-connector-xmpp",
  "drt-hostcall",
+ "drt-net",
+ "drt-p2p",
  "drt-platform",
  "drt-plugin",
  "drt-rtc",
@@ -1541,7 +1551,6 @@ dependencies = [
  "tokio-tungstenite",
  "tokio-util",
  "turn",
- "webpki-roots 0.26.11",
  "webrtc-util",
 ]
 
@@ -1881,10 +1890,58 @@ dependencies = [
 ]
 
 [[package]]
+name = "drt-net"
+version = "0.8.1"
+dependencies = [
+ "base64 0.22.1",
+ "clap",
+ "drt-config",
+ "drt-platform",
+ "ego_transport",
+ "futures-util",
+ "gotatun",
+ "ipnetwork",
+ "rcgen 0.13.2",
+ "rmpv",
+ "serde_json",
+ "smoltcp",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "turn",
+ "webpki-roots 0.26.11",
+ "webrtc-util",
+]
+
+[[package]]
+name = "drt-p2p"
+version = "0.8.1"
+dependencies = [
+ "base64 0.22.1",
+ "clap",
+ "drt-caps",
+ "drt-config",
+ "drt-net",
+ "drt-platform",
+ "drt-rtc",
+ "drt-sshd",
+ "futures-util",
+ "rmpv",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "drt-platform"
 version = "0.8.1"
 dependencies = [
  "aloelite-core",
+ "crossterm",
+ "drt-config",
  "getrandom 0.3.4",
  "libc",
  "rand_core 0.10.1",
@@ -1909,6 +1966,28 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.20",
+]
+
+[[package]]
+name = "drt-plugin-aloelite"
+version = "0.8.1"
+dependencies = [
+ "aloelite-api",
+ "aloelite-core",
+ "async-trait",
+ "drt-caps",
+ "drt-config",
+ "drt-connector",
+ "drt-platform",
+ "drt-plugin",
+ "pollster",
+ "rand_core 0.10.1",
+ "rmp-serde",
+ "rmpv",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

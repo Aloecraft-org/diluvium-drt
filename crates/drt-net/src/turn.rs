@@ -110,7 +110,7 @@ pub async fn bind(
 fn secret(config: &TurnConfig) -> Result<String, String> {
     let bytes = match config.key_source() {
         Some(source) => source
-            .resolve("turn.key", &crate::prompt::terminal)?
+            .resolve("turn.key", &drt_platform::prompt::terminal)?
             .into_bytes(),
         None => Vec::new(),
     };
@@ -345,7 +345,7 @@ fn snapshot_value(addr: &SocketAddr, relay_address: &IpAddr, s: &TurnSnapshot) -
 
 // depth: the `turn` block under `drt start`
 
-impl crate::services::Service for TurnBridge {
+impl crate::Service for TurnBridge {
     // Closes first and always, then the snapshot on its timer; a dropped
     // snapshot is the next one's running totals, a dropped close is a bill
     // that never arrives.
@@ -355,9 +355,7 @@ impl crate::services::Service for TurnBridge {
 }
 
 /// The `turn` block under `drt start`, if the config names one.
-pub fn service(
-    config: &drt_config::RootConfig,
-) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+pub fn service(config: &drt_config::RootConfig) -> Result<Option<Box<dyn crate::Service>>, String> {
     let Some(cfg) = &config.turn else {
         return Ok(None);
     };

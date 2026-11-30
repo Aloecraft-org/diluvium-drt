@@ -612,7 +612,7 @@ pub fn private_key(config: &WireguardConfig) -> Result<StaticSecret, String> {
                     identity and can complete no handshake"
             .into());
     };
-    let text = source.resolve("wireguard.private_key", &crate::prompt::terminal)?;
+    let text = source.resolve("wireguard.private_key", &drt_platform::prompt::terminal)?;
     Ok(StaticSecret::from(parse_key(
         "wireguard.private_key",
         &text,
@@ -2569,7 +2569,7 @@ fn encode(value: &rmpv::Value) -> Vec<u8> {
 
 // depth: the `wireguard` block under `drt start`
 
-impl crate::services::Service for WireguardBridge {
+impl crate::Service for WireguardBridge {
     // Orders first, then reports: an endpoint the program set this pass
     // should be applied before the snapshot that will be read as evidence
     // it was.
@@ -2583,9 +2583,7 @@ impl crate::services::Service for WireguardBridge {
 }
 
 /// The `wireguard` block under `drt start`, if the config names one.
-pub fn service(
-    config: &drt_config::RootConfig,
-) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+pub fn service(config: &drt_config::RootConfig) -> Result<Option<Box<dyn crate::Service>>, String> {
     let Some(cfg) = &config.wireguard else {
         return Ok(None);
     };
