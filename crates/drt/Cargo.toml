@@ -76,6 +76,9 @@ drt-platform = { workspace = true, features = ["prompt"] }
 # netcheck. Always here, because the `Service` trait and netcheck's verdict
 # table are; each service is behind the feature of the same name below.
 drt-net = { workspace = true }
+# `drt p2p`, `drt tunnel` and the `bridge` block: the transport, with this
+# crate as the runtime behind it (src/p2p.rs).
+drt-p2p = { workspace = true, optional = true }
 drt-caps = { workspace = true }
 drt-hostcall = { workspace = true }
 drt-connector = { workspace = true }
@@ -317,18 +320,18 @@ listen = ["dep:httparse"]
 # `drt tunnel`: the stdio<->WSS bridge (ProxyCommand shape) and the
 # WS->TCP listener half. In `full` beside `ssh` — the NAT-traversal story
 # is a server-and-CLI concern, not a notebook's.
-tunnel = ["bridge", "drt-net/roots", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util", "dep:tokio-rustls"]
+tunnel = ["bridge", "drt-p2p/tunnel", "drt-net/roots", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util", "dep:tokio-rustls"]
 # The `bridge` block: a websockify-style WebSocket to TCP bridge in front of
 # one target, for a page whose sockets are WebSockets (FreeRDP's wasm
 # build). `tunnel --listen` is its accept loop and every tunnel mode its
 # splice. Depends on `listen` for the reason `relay` does: `drt start` runs
 # its loop only there.
-bridge = ["listen", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util"]
+bridge = ["listen", "dep:drt-p2p", "drt-p2p/bridge", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util"]
 # `drt p2p` (doc/P2P.md): one verb for peer-to-peer sessions. The caller and
 # the serving side are `webrtc`'s host and caller; the REPL default is
 # `sshd`'s server; `--relay wss://` and `--park wss://` are `tunnel`'s legs;
 # `--match` runs a deployment, so `listen`. In `full` beside them all.
-p2p = ["webrtc", "sshd", "tunnel", "listen", "dep:base64"]
+p2p = ["webrtc", "sshd", "tunnel", "listen", "drt-p2p/p2p", "dep:base64"]
 # `drt turn`, and the `turn` block inside `drt start`: the TURN relay for
 # the peers `stun` says cannot punch (`crates/drt-net/src/turn.rs`).
 # Beside `stun` in `full`, on ego-transport's server, for `stun`'s reasons and the ssh
@@ -391,7 +394,7 @@ relay = ["listen", "drt-net/relay", "dep:tokio"]
 # (`ego_transport::stun`); this is the wiring. UDP and stateless, so
 # unlike the relay it needs no listener and no WebSocket stack — just a
 # runtime to own the socket.
-stun = ["drt-net/stun", "dep:tokio"]
+stun = ["drt-net/stun", "drt-p2p?/stun", "dep:tokio"]
 # `drt netcheck`, the verb. Its own feature rather than riding `stun`,
 # because asking a reflect edge means an HTTP client and a TLS stack and the
 # STUN *server* has no business carrying either -- the server is the thing a

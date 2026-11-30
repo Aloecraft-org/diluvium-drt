@@ -32,7 +32,7 @@ use std::sync::Mutex;
 
 use aloelite_core::ops::{self, MountOptions};
 use aloelite_core::platform::Clock;
-use aloelite_core::types::{Access, MountId, NodeType, VolumeId};
+use aloelite_core::types::{Access, MountId, NodeType, Ownership, VolumeId};
 use aloelite_core::{Db, FsError};
 
 use crate::fs::{Backend, Metadata};
@@ -252,7 +252,7 @@ impl Backend for AloeliteFs {
             ));
         }
         self.with(|db, m| match (existing, append) {
-            (None, _) => ops::create_entry(db, m, &at, Some(data)).map(|_| ()),
+            (None, _) => ops::create_entry(db, m, &at, Some(data), Ownership::NONE).map(|_| ()),
             (Some(_), true) => ops::append(db, m, &at, data).map(|_| ()),
             (Some(_), false) => ops::write_all(db, m, &at, data),
         })
@@ -295,7 +295,9 @@ impl Backend for AloeliteFs {
                     }
                     None => {
                         let at = inside(&here);
-                        self.with(|db, m| ops::create_container(db, m, &at).map(|_| ()))?;
+                        self.with(|db, m| {
+                            ops::create_container(db, m, &at, Ownership::NONE).map(|_| ())
+                        })?;
                     }
                 }
             }

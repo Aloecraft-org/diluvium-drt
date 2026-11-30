@@ -1,0 +1,25 @@
+added:
+  - |
+    `drt-plugin-aloelite`: aloelite's whole Mount API as a plugin. A
+    program calls `aloelite/<op>` for every operation the spec names
+    (`create_volume`, `mount`, `create_entry`, `read_all`, `list`,
+    `open_read`/`open_write` and the descriptor calls, `pack`/`unpack`,
+    xattrs, retention, locks, `verify`, `prune`), with the spec's argument
+    names, on the one volume file its scope names (`{volume_file, pin?}`).
+    A scope `pin` (a `Secret`) is handed to `create_volume` and `mount`
+    when a call names none, so a deployment's volumes are encrypted without
+    the program holding the PIN. A failure reads `<code>: <message>`, the
+    code from the spec's closed set. No build has an `aloelite` family of
+    its own, so any `drt` with `plugins` (`full` among them) takes it;
+    `drt-plugin-aloelite --manifest > aloelite.plugin.json` writes its
+    manifest. It is the Mount API beside `fs/*`, not a replacement: `fs/*`
+    on a volume stays the fs connector's `volume_file` scope. Native only,
+    built from source (`cargo build -p drt-plugin-aloelite`), not a release
+    asset yet.
+changed:
+  - |
+    aloelite moves from b4ea3be to 73f0615 (aloelite main, still 0.5.0),
+    for the fs connector's `volume_file` scope and the new plugin alike, so
+    a volume either writes the other can open. The new engine migrates a
+    volume file it opens to schema era 5 (delta manifests), and a drt
+    built before this change refuses a file stamped with a newer era.

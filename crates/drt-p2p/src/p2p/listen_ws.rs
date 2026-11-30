@@ -121,7 +121,7 @@ pub async fn run(role: &ListenWsRole, roots: &[CertificateDer<'static>]) -> Resu
 pub fn block_target(to: &str, config: &RootConfig) -> Result<crate::bridge::Target, String> {
     let peer = Peer::parse(to)?;
     let roots =
-        crate::roots::load_roots_named("default.extra_roots", &config.defaults.extra_roots)?;
+        drt_net::roots::load_roots_named("default.extra_roots", &config.defaults.extra_roots)?;
     let settings = ServeSettings {
         stun: config.defaults.stun.clone(),
         ..ServeSettings::default()

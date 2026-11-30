@@ -10,7 +10,8 @@
 //! - Entry points: [`run`]; [`load_topics`], the `--topics` file read and
 //!   checked into what the program is handed ([`Topics`]), at start and
 //!   again by [`TopicsWatch`] whenever the file changes;
-//!   [`StatusToken::parse`], the `--status-token-file` token checked. With
+//!   [`StatusToken`], the `--status-token-file` token as `drt-p2p` checked
+//!   it (the type and its minimum length live there, with the flag). With
 //!   one, the program answers `GET /v1/status` (`doc/DRT-Signalling.md`
 //!   §11) to a request bearing it.
 //! - Configurable: [`CONN_DEADLINE_MS`], past the program's hold time so a
@@ -20,7 +21,6 @@
 //!   inside the `--kv` directory; [`ROLES`], what a topic token may hold;
 //!   [`NAME_MAX`]; [`GROUPS_CLAIM`], the claim a JWT's groups are read
 //!   from unless the file names another; [`JWKS_MAX_KEYS`];
-//!   [`STATUS_TOKEN_MIN`], the shortest `--status-token-file` taken;
 //!   [`RELOAD_CHECK`], how often the `--topics` file is read for a change.
 //! - Fan-out: none; one listener, one program. `--kv` adds the `sql`
 //!   connector, scoped to its directory, and the grants the program needs.
@@ -42,6 +42,7 @@ use drt_config::{Listener, Program, RootConfig};
 use drt_connector::Dispatcher;
 
 use super::MatchRole;
+pub use super::StatusToken;
 
 /// The listener's deadline: the program holds a call for 25 s.
 pub const CONN_DEADLINE_MS: u64 = 30_000;
@@ -84,9 +85,6 @@ pub const NAME_MAX: usize = 64;
 pub const GROUPS_CLAIM: &str = "groups";
 /// An inline JWKS: the crypto connector's own limit on a key set.
 pub const JWKS_MAX_KEYS: usize = 64;
-/// The shortest status token: a server reachable from anywhere answers
-/// whoever holds it with every name it holds.
-pub const STATUS_TOKEN_MIN: usize = 16;
 /// How often the `--topics` file is read again for a change. It is small
 /// and local, so reading it is cheaper than trusting a modification time
 /// that a quick rewrite leaves unchanged.
@@ -292,35 +290,6 @@ impl TopicsWatch {
 }
 
 // depth: the status token
-
-/// A match server's status token, read and checked. Its `Debug` does not
-/// print it.
-#[derive(Clone, PartialEq, Eq)]
-pub struct StatusToken(pub String);
-
-impl std::fmt::Debug for StatusToken {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("StatusToken(..)")
-    }
-}
-
-impl StatusToken {
-    /// The token as `what` names it, checked: it rides in `Authorization:
-    /// Bearer`, unescaped, so its characters are a topic token's.
-    pub fn parse(value: &str, what: &str) -> Result<StatusToken, String> {
-        let value = value.trim();
-        if value.len() < STATUS_TOKEN_MIN
-            || !value
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-._~+/=".contains(c))
-        {
-            return Err(format!(
-                "{what}: a status token is {STATUS_TOKEN_MIN} or more of A-Z, a-z, 0-9 and -._~+/="
-            ));
-        }
-        Ok(StatusToken(value.to_string()))
-    }
-}
 
 // depth: the topics file
 

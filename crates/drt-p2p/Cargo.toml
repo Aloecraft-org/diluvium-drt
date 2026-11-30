@@ -1,0 +1,48 @@
+[package]
+name = "drt-p2p"
+description = "drt's peer-to-peer verb and what carries it: the WebSocket bridge, the tunnel legs, and the p2p roles"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# `drt p2p` and `drt tunnel` each keep their flags beside their code.
+clap = { workspace = true }
+# What the bridge reports to the root program is msgpack.
+rmpv = { workspace = true }
+serde_json = "1"
+drt-config = { workspace = true }
+drt-caps = { workspace = true }
+# The terminal a `{"prompt": ..}` header or token is read from.
+drt-platform = { workspace = true, features = ["prompt"] }
+# `Service`, the `--extra-root` trust anchors, and netcheck's measurements
+# for the note a failed call prints.
+drt-net = { workspace = true }
+# The WebRTC host and caller, and the Wisp streams a session carries.
+drt-rtc = { workspace = true, optional = true }
+# The SSH server a peer's REPL is reached through.
+drt-sshd = { workspace = true, optional = true }
+base64 = { version = "0.22", optional = true }
+# One WebSocket stack with `drt-net`'s relay; `rustls-tls-webpki-roots` is
+# what makes `wss://` work at all (see `crates/drt/Cargo.toml`).
+tokio-tungstenite = { version = "0.24", optional = true, features = ["rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, optional = true }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "io-std", "io-util", "net", "sync", "time", "macros"], optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[features]
+# Named as `drt`'s are, and `drt`'s forward to these.
+default = []
+# The `bridge` block: WebSockets in, one TCP target out (src/bridge.rs).
+bridge = ["dep:tokio", "dep:tokio-tungstenite", "dep:futures-util"]
+# `drt tunnel` and the legs `drt p2p` rides for `--relay` and `--park`.
+tunnel = ["bridge", "drt-net/roots", "dep:tokio-rustls"]
+# `drt p2p`: the five roles (src/p2p/).
+p2p = ["tunnel", "dep:drt-rtc", "dep:drt-sshd", "dep:base64"]
+# A failed call measures the NAT to say why (src/p2p/call.rs). Without it
+# the note says the build cannot measure.
+stun = ["drt-net/stun"]

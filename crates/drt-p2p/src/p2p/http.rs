@@ -192,7 +192,7 @@ pub async fn stream(
     let _ = tcp.set_nodelay(true);
     let io: Box<dyn Io> = if tls {
         let config = tokio_rustls::rustls::ClientConfig::builder()
-            .with_root_certificates(crate::roots::store(extra_roots))
+            .with_root_certificates(drt_net::roots::store(extra_roots))
             .with_no_client_auth();
         let name = tokio_rustls::rustls::pki_types::ServerName::try_from(
             host.trim_start_matches('[')

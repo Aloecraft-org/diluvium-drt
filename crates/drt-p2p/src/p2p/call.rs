@@ -346,9 +346,9 @@ async fn network(stun: &[String]) -> String {
             .to_string();
     }
     let servers: Vec<&str> = stun.iter().map(String::as_str).collect();
-    let mut m = crate::netcheck::Measurements::default();
-    crate::netcheck::gather::local_and_udp(&mut m, &servers, None).await;
-    crate::netcheck::failure_note(&m)
+    let mut m = drt_net::netcheck::Measurements::default();
+    drt_net::netcheck::gather::local_and_udp(&mut m, &servers, None).await;
+    drt_net::netcheck::failure_note(&m)
 }
 
 #[cfg(not(feature = "stun"))]

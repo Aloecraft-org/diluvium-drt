@@ -197,7 +197,7 @@ and nothing else.
 
 **`ssh/exec` and the relay compose through `--local`** (issue #13). The
 scope dials a `host:port`, and the caller half of the tunnel was
-stdio-only, the OpenSSH `ProxyCommand` shape (`crates/drt/src/tunnel.rs`:
+stdio-only, the OpenSSH `ProxyCommand` shape (`crates/drt-p2p/src/tunnel.rs`:
 `stdio_to_ws`), so for a while there was nothing for `scope.host` to
 point at. Now there is: beside the deployment,
 
