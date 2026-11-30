@@ -104,7 +104,7 @@ use drt_caps::{Scope, ScopeType};
 use drt_connector::{Asker, CallError, CallResult, Caller, Connector, Notice};
 
 use crate::channel::{Channel, ChannelError};
-use crate::frame::{self, ErrorClass, PushBody, Reply, ReplyBody};
+use crate::frame::{self, PushBody, Reply, ReplyBody};
 use crate::manifest::{Manifest, Scope as PluginScope, Transport, Wiring};
 use crate::session::{Session, SessionError};
 
@@ -603,10 +603,9 @@ impl PluginConnector {
             }
             ReplyBody::Err { error } => {
                 let why = format!(
-                    "the plugin '{}' refused the scope it was given: {}: {}",
+                    "the plugin '{}' refused the scope it was given: {}",
                     self.family(),
-                    error.code,
-                    error.message
+                    said(&error)
                 );
                 instance.greeting = Greeting::Refused(why.clone());
                 Err(CallError::new(why))
@@ -669,14 +668,19 @@ fn poisoned(family: &str) -> CallError {
 fn relay(reply: Reply) -> CallResult {
     match reply.body {
         ReplyBody::Ok { value } => Ok(value),
-        ReplyBody::Err { error } => {
-            let kind = match error.class {
-                ErrorClass::Capability => "does not serve",
-                _ => "refused",
-            };
-            let _ = kind;
-            Err(CallError::new(format!("{}: {}", error.code, error.message)))
-        }
+        ReplyBody::Err { error } => Err(CallError::new(said(&error))),
+    }
+}
+
+/// A plugin's failure, as the guest reads it: `code: message`, or the
+/// message alone from a plugin that gave no code. A connector served as a
+/// plugin (`served`) gives none, because a builtin's failure is a sentence
+/// and the same family must read the same from either side of the frames.
+fn said(error: &frame::PluginError) -> String {
+    if error.code.is_empty() {
+        error.message.clone()
+    } else {
+        format!("{}: {}", error.code, error.message)
     }
 }
 

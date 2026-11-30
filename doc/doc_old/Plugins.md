@@ -107,6 +107,11 @@ startup, listed by `capabilities/list` with `kind = "plugin"` and its
 owner. One registry, one dispatcher, one resolve-by-family; a second
 dispatch path would be the second runtime the README forbids.
 
+A family has one answerer in a given build. A build that carries a
+builtin refuses a plugin of the same name; a build that lacks it accepts
+one, which is how `plugins/xmpp` (`drt-plugin-xmpp`) serves `xmpp` to a
+`drt` built without that connector.
+
 The distinction shows in three places and nowhere in behaviour:
 
 - **Config.** `plugins` beside `connectors`, not inside it, so a typo in a
@@ -358,7 +363,9 @@ frames:
 Where a native `drt` exists, the launcher *is* `drt`: a `plugin-serve`
 verb that puts any builtin connector behind the frame protocol on a
 loopback port, so a wasm `drt` beside a native one has `exec`, `rest`,
-`ssmtp` and `ssh` without those connectors crossing to wasm at all. On a
+`ssmtp` and `ssh` without those connectors crossing to wasm at all. The
+verb is not built. Its library half is: `drt_plugin::served` serves
+anything that implements `Connector` over the frames. On a
 box with no native `drt` -- Windows before a build exists -- the launcher
 is a small program in whatever runs there, with `connectors/exec` as its
 specification and `plugin_echo.c` as its framing.

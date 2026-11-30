@@ -1,0 +1,32 @@
+-- A server that stays quick while one request is slow. GET /slow is handed
+-- to a worker instance; every other request is answered in the meantime.
+local requests = queue.declare('http_in',  {capacity = 16})
+local replies  = queue.declare('http_out', {capacity = 16, exported = true})
+local inbox    = queue.lookup('inbox')   -- where the worker's answers land
+
+local worker = host.spawn{
+  caps = {},  -- a real worker is given the one grant its slow call needs
+  code = [[
+    local inbox = queue.lookup('inbox')
+    local nothing = queue.declare('nothing', {capacity = 1})
+    local parent
+    while true do
+      local _, job = queue.wait({inbox})
+      parent = parent or endpoint.bind(job.parent, 'parent')
+      queue.wait({nothing}, 1000)  -- stands in for a webhook that takes a second
+      queue.push(parent, {conn = job.conn, body = 'slow: done\n'})
+    end
+  ]],
+}
+local me = host.ref()  -- an address the worker can answer to
+
+while true do
+  local from, m = queue.wait({requests, inbox})
+  if from == inbox then            -- the worker finished one
+    queue.push(replies, {conn = m.conn, status = 200, content_type = 'text/plain', body = m.body})
+  elseif m.path == '/slow' then    -- hand it over and go back to waiting
+    worker.push({conn = m.conn, parent = me})
+  else
+    queue.push(replies, {conn = m.conn, status = 200, content_type = 'text/plain', body = 'quick\n'})
+  end
+end

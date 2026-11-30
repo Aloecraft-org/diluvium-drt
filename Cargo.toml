@@ -31,6 +31,8 @@ members = [
     "crates/drt-rtc",
     "crates/drt-ssh-web",
     "crates/drt-sshd",
+    "plugins/webauthn",
+    "plugins/xmpp",
 ]
 
 [workspace.package]
@@ -66,6 +68,7 @@ drt-connector-ws = { path = "connectors/ws", version = "0.8.1" }
 drt-connector-kv = { path = "connectors/kv", version = "0.8.1" }
 drt-connector-data = { path = "connectors/data", version = "0.8.1" }
 drt-connector-net = { path = "connectors/net", version = "0.8.1" }
+drt-plugin-webauthn = { path = "plugins/webauthn", version = "0.8.1" }
 # The line editor, one for every target (doc/Wasm.md D8, M8). From git
 # because that is where it lives; the browser half pins wasm-bindgen
 # `=0.2.127`, which is this workspace's pin already.
