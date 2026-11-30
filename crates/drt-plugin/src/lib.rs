@@ -13,6 +13,8 @@
 //! - [`plugin`] — the other end: what a plugin's own `main` calls to
 //!   obtain the stream and answer calls. Native only, as the transports
 //!   that start a program are.
+//! - [`served`] — a [`Connector`](drt_connector::Connector) served as a
+//!   plugin, so a family is written once and where it runs is packaging.
 //! - [`process`] — the unix transport: fork, exec, and keep fd 3. A
 //!   platform-bound module, `cfg(unix)`.
 //! - [`tcp`] — the dialed transport: `process` minus the fork
@@ -59,6 +61,12 @@ pub mod manifest;
 pub mod plugin;
 #[cfg(unix)]
 pub mod process;
+/// A connector behind the frames: the plugin's side, for a plugin that
+/// is written as a `Connector`.
+///
+/// Native only, as [`plugin`] is: it answers each call on a thread.
+#[cfg(any(unix, windows))]
+pub mod served;
 pub mod session;
 /// DRT starts the plugin; the plugin dials back over loopback.
 ///
