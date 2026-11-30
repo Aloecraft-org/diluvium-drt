@@ -46,6 +46,11 @@ your database on `10.x`, your own control plane. So the capability alone buys
 nothing here: a `rest` entry with no scope is refused when the app starts,
 rather than read as every origin.
 
+**Loopback and private addresses need saying twice.** An origin on
+`127.0.0.1` or a private network is refused even when the allowlist names
+it, unless the scope is `{"allow": [...], "allow_private": true}`. A webhook
+receiver on the same machine needs that.
+
 **A refusal is a reply, not an exception.** `host.try` hands back
 `value, status, detail`, so all five rows go through the same two lines — the
 two that would have printed a reply.
