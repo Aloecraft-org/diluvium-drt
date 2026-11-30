@@ -1,0 +1,6 @@
+added:
+  - |
+    The `webauthn` plugin's scope takes `user_verification`: `required`
+    (the default, as before), `preferred`, or `discouraged`. Under the
+    last two a security key with no PIN enrols and signs in with a touch,
+    and `webauthn/assert_finish` says so in `user_verified`.
