@@ -1,0 +1,11 @@
+{
+  "_comment": "The WebSocket client. Its scope names the bridge and nothing else, so the program cannot open a socket anywhere but there. A loopback origin needs saying twice: named, and `allow_private`.",
+
+  "program": { "path": "page.dlua" },
+
+  "caps": [{ "capability": "host:ws/*" }],
+
+  "connectors": {
+    "ws": { "scope": { "allow": ["ws://127.0.0.1:18545"], "allow_private": true } }
+  }
+}

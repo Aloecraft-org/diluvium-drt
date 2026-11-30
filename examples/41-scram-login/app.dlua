@@ -1,0 +1,32 @@
+-- The server's half of a SCRAM-SHA-256 login. The client is RFC 7677 §3's
+-- published exchange (user "user", password "pencil"), so every value
+-- below can be checked against the RFC.
+-- example: omits error handling, because every call here is granted
+
+-- Once, when a password is set: what the server stores in place of it.
+-- example: omits the random salt and 600000 rounds a real one gets by default
+local stored = host.call("crypto/scram_credential",
+    {password = "pencil", salt = "W22ZaJ0SNY7soEsUEjb6gQ==", iterations = 4096})
+print("stored  s=" .. stored.salt .. " i=" .. stored.iterations)
+print("        stored_key=" .. stored.stored_key)
+
+-- At each login: the messages so far, joined as RFC 5802 §3 says, and the
+-- proof from the client's last one. The server's nonce is crypto/random's.
+local nonce = "rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0"
+local auth_message = table.concat({
+    "n=user,r=rOprNGfwEbeRWgbNEkqO",                                      -- client-first, bare
+    "r=" .. nonce .. ",s=" .. stored.salt .. ",i=" .. stored.iterations,  -- server-first
+    "c=biws,r=" .. nonce,                                                 -- client-final, less its proof
+}, ",")
+local function login(proof)
+    return host.call("crypto/scram_verify", {
+        stored_key = stored.stored_key, server_key = stored.server_key,
+        auth_message = auth_message, client_proof = proof,
+    })
+end
+
+local right = login("dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=")
+print("login   " .. tostring(right.valid) .. " v=" .. right.server_signature)
+
+local wrong = login("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+print("wrong   " .. tostring(wrong.valid) .. " v=" .. tostring(wrong.server_signature))

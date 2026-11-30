@@ -33,6 +33,8 @@ members = [
     "crates/drt-sshd",
     "plugins/webauthn",
     "plugins/xmpp",
+    # A plugin written as an example, built and checked with the rest.
+    "examples/42-a-plugin",
 ]
 
 [workspace.package]
