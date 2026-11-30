@@ -136,9 +136,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "aloelite-api"
+version = "0.5.0"
+source = "git+https://github.com/Aloecraft-org/aloelite?rev=73f0615f24866a55150f8eab2315110902db2f30#73f0615f24866a55150f8eab2315110902db2f30"
+dependencies = [
+ "aloelite-core",
+ "serde",
+]
+
+[[package]]
 name = "aloelite-core"
 version = "0.5.0"
-source = "git+https://github.com/Aloecraft-org/aloelite?rev=b4ea3be35b9456fc24352db1b0f4b6f39cfd73bc#b4ea3be35b9456fc24352db1b0f4b6f39cfd73bc"
+source = "git+https://github.com/Aloecraft-org/aloelite?rev=73f0615f24866a55150f8eab2315110902db2f30#73f0615f24866a55150f8eab2315110902db2f30"
 dependencies = [
  "argon2 0.5.3",
  "chacha20poly1305",
@@ -1957,6 +1966,28 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.20",
+]
+
+[[package]]
+name = "drt-plugin-aloelite"
+version = "0.8.1"
+dependencies = [
+ "aloelite-api",
+ "aloelite-core",
+ "async-trait",
+ "drt-caps",
+ "drt-config",
+ "drt-connector",
+ "drt-platform",
+ "drt-plugin",
+ "pollster",
+ "rand_core 0.10.1",
+ "rmp-serde",
+ "rmpv",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
