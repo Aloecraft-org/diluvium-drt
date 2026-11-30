@@ -1,0 +1,28 @@
+added:
+  - |
+    A family written as a `Connector` can be served as a plugin.
+    `drt_plugin::served::run` is the whole `main` of such a plugin: it is
+    handed a function from the deployment's scope to the connector, which
+    is the shape of a builtin's row in `drt`'s own table, and it drives
+    the connector over the frames. Each call is answered on its own
+    thread, so a call that waits holds up nothing behind it; the scope in
+    the host's hello is judged by the connector's own scope type and then
+    handed to every call; and the connector's notices and endings are sent
+    as pushes when the manifest says `"pushes": true`. A connector's
+    failure reads the same through the frames as it does compiled in.
+    Three things do not cross: grant scopes (a served connector sees
+    none), the `timeout` status (it arrives as `error`), and the caller
+    (one plugin process belongs to one instance).
+  - |
+    A plugin that ships as a program prints its own manifest.
+    `drt-plugin-<name> --manifest` writes the manifest for that copy of
+    the plugin, with `exec` set to its own absolute path and the `spawn`
+    transport, so nobody writes a path by hand. `drt_plugin::plugin::About`
+    is what a plugin says about itself (its family, whether it takes a
+    scope, whether it pushes), and `plugin::run` and `served::run` answer
+    the flag for a handler plugin and a connector plugin.
+changed:
+  - |
+    A plugin's failure that carries no code is handed to the guest as its
+    message alone, where it used to read `: message`. A failure with a
+    code still reads `code: message`.

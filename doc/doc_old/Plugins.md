@@ -358,7 +358,9 @@ frames:
 Where a native `drt` exists, the launcher *is* `drt`: a `plugin-serve`
 verb that puts any builtin connector behind the frame protocol on a
 loopback port, so a wasm `drt` beside a native one has `exec`, `rest`,
-`ssmtp` and `ssh` without those connectors crossing to wasm at all. On a
+`ssmtp` and `ssh` without those connectors crossing to wasm at all. The
+verb is not built. Its library half is: `drt_plugin::served` serves
+anything that implements `Connector` over the frames. On a
 box with no native `drt` -- Windows before a build exists -- the launcher
 is a small program in whatever runs there, with `connectors/exec` as its
 specification and `plugin_echo.c` as its framing.

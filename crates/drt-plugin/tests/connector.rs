@@ -77,6 +77,18 @@ fn an_error_the_plugin_chose_is_relayed() {
     assert!(err.to_string().contains("asked_to_fail"), "{err}");
 }
 
+/// A failure the plugin gave no code for is its message and nothing in
+/// front of it, which is how a connector's failure reads from a builtin.
+#[test]
+fn a_failure_with_no_code_is_the_plugins_sentence_alone() {
+    let c = connector("");
+    let err = call(&c, "echo/sentence", None).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "the fixture was asked to fail in a sentence"
+    );
+}
+
 /// A target the plugin does not serve is an ordinary error, never
 /// `denied`: that word is the dispatcher's and a plugin does not borrow it.
 #[test]
