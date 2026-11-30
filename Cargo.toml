@@ -33,9 +33,9 @@ members = [
     "crates/drt-rtc",
     "crates/drt-ssh-web",
     "crates/drt-sshd",
-    "plugins/webauthn",
-    "plugins/xmpp",
-    "plugins/aloelite",
+    # Every directory under plugins/ is a member, so a new plugin adds no
+    # line here and two plugin pull requests do not conflict on this list.
+    "plugins/*",
 ]
 
 [workspace.package]
