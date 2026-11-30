@@ -10,6 +10,7 @@ members = [
     "crates/drt-connector",
     "crates/drt-plugin",
     "crates/drt-swarm",
+    "crates/drt-net",
     "crates/drt",
     "connectors/time",
     "connectors/ssh",
@@ -46,6 +47,7 @@ drt-caps = { path = "crates/drt-caps", version = "0.8.1" }
 drt-hostcall = { path = "crates/drt-hostcall", version = "0.8.1" }
 drt-platform = { path = "crates/drt-platform", version = "0.8.1" }
 drt-plugin = { path = "crates/drt-plugin", version = "0.8.1" }
+drt-net = { path = "crates/drt-net", version = "0.8.1" }
 drt-connector = { path = "crates/drt-connector", version = "0.8.1" }
 drt-swarm = { path = "crates/drt-swarm", version = "0.8.1" }
 drt-web = { path = "crates/drt-web", version = "0.8.1" }

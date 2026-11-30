@@ -148,7 +148,7 @@ fn snapshot_value(addr: &std::net::SocketAddr, s: &StunServerSnapshot) -> rmpv::
 
 // depth: the `stun` block under `drt start`
 
-impl crate::services::Service for StunBridge {
+impl crate::Service for StunBridge {
     // A dropped report costs a panel one interval's numbers, and the next
     // report carries the running totals anyway: the counters are
     // cumulative, not deltas, so nothing is lost.
@@ -158,9 +158,7 @@ impl crate::services::Service for StunBridge {
 }
 
 /// The `stun` block under `drt start`, if the config names one.
-pub fn service(
-    config: &drt_config::RootConfig,
-) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+pub fn service(config: &drt_config::RootConfig) -> Result<Option<Box<dyn crate::Service>>, String> {
     let Some(cfg) = &config.stun else {
         return Ok(None);
     };

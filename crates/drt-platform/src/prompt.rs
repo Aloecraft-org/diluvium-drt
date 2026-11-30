@@ -18,8 +18,9 @@
 //!   binary passes to every [`drt_config::Secret::resolve`];
 //!   [`has_terminal`], the check it makes first.
 //! - Configurable values: none.
-//! - Fan-out: [`Echo`], hidden or visible; with no `cli` feature there is
-//!   no terminal reader and every prompt is refused.
+//! - Fan-out: [`Echo`], hidden or visible; with no `terminal` feature
+//!   (which `drt`'s `cli` turns on) there is no terminal reader and every
+//!   prompt is refused.
 
 use drt_config::secret::Echo;
 
@@ -65,7 +66,7 @@ pub fn has_terminal() -> bool {
 
 // depth: the read itself
 
-#[cfg(all(feature = "cli", any(unix, windows)))]
+#[cfg(all(feature = "terminal", any(unix, windows)))]
 fn read(what: &str, echo: Echo) -> Result<String, String> {
     use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
     use std::io::Write;
@@ -116,7 +117,7 @@ fn read(what: &str, echo: Echo) -> Result<String, String> {
     outcome.map(|()| line)
 }
 
-#[cfg(not(all(feature = "cli", any(unix, windows))))]
+#[cfg(not(all(feature = "terminal", any(unix, windows))))]
 fn read(what: &str, _echo: Echo) -> Result<String, String> {
     Err(format!(
         "{what} is read from a prompt, and this build reads no terminal; \

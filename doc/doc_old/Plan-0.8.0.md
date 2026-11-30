@@ -104,7 +104,7 @@ ssh -o ProxyCommand="drt tunnel wss://…/s/…" ──┘
 **One parked device serves both kinds of caller, and neither the device
 nor the relay changes.** The page sends exactly the bytes a `ProxyCommand`
 does. The relay already accepts a browser: binary frames only
-(`crates/drt/src/relay.rs:436`), no subprotocol or Origin requirement, and
+(`crates/drt-net/src/relay.rs:436`), no subprotocol or Origin requirement, and
 `?k=` is the one way a browser can present the key, since it cannot set
 `Authorization` on a WebSocket.
 
