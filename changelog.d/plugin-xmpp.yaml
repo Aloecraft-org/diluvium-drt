@@ -1,0 +1,23 @@
+added:
+  - |
+    `drt-plugin-xmpp`: the xmpp family as a plugin, the first connector to
+    run outside the binary. It is `drt-connector-xmpp` served over the
+    plugin channel, so a program calls `xmpp/connect`, `send`, `presence`,
+    `recv` and `close` as it does against the builtin, the scope is the one
+    `connectors.xmpp.scope` takes, and a refusal reads the same. `drt-plugin-xmpp
+    --manifest > xmpp.plugin.json` writes its manifest, and a `plugins.xmpp`
+    entry wires it. It is for a `drt` built without the xmpp connector,
+    which today means `slim` with the `plugins` feature added. Each node
+    that calls it gets a process and sessions of its own; `wake` and
+    `vital` are pushes, so they need `drt start`; and a `{"prompt": ..}`
+    password is refused, because a plugin has no terminal. It is built from
+    source (`cargo build -p drt-plugin-xmpp`) and is not a release asset yet.
+changed:
+  - |
+    A plugin may answer a builtin family in a build that does not carry
+    it. Until now a `plugins` entry named after any builtin (`xmpp`, `sql`,
+    `exec`) was refused on every build. It is now refused only by a build
+    that carries the family, with a message that says so and says to wire
+    it under `connectors` there. A config that wires `xmpp` as a plugin is
+    therefore refused by name the day it runs on `full`, and never answered
+    by something other than what it wired.

@@ -107,6 +107,11 @@ startup, listed by `capabilities/list` with `kind = "plugin"` and its
 owner. One registry, one dispatcher, one resolve-by-family; a second
 dispatch path would be the second runtime the README forbids.
 
+A family has one answerer in a given build. A build that carries a
+builtin refuses a plugin of the same name; a build that lacks it accepts
+one, which is how `plugins/xmpp` (`drt-plugin-xmpp`) serves `xmpp` to a
+`drt` built without that connector.
+
 The distinction shows in three places and nowhere in behaviour:
 
 - **Config.** `plugins` beside `connectors`, not inside it, so a typo in a

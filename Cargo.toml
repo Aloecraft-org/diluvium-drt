@@ -31,6 +31,7 @@ members = [
     "crates/drt-rtc",
     "crates/drt-ssh-web",
     "crates/drt-sshd",
+    "plugins/xmpp",
 ]
 
 [workspace.package]
