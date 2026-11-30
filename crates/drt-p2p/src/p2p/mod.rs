@@ -18,7 +18,8 @@
 //!   carried out, returning the exit status (a call's command's, else 0);
 //!   [`from_tunnel`], what `drt tunnel` was given, as this verb takes it
 //!   (§9).
-//! - Configurable: nothing here; each module lists its own.
+//! - Configurable: [`STATUS_TOKEN_MIN`], the shortest `--status-token-file`
+//!   taken; each module lists its own.
 //! - Fan-out: [`Role`], the five roles, and the one match on it in [`run`];
 //!   the modules: [`peer`] (peer addresses, port maps, forward targets),
 //!   [`http`] (the profile's requests), [`call`], [`serve`] (the host
@@ -29,7 +30,6 @@
 pub mod call;
 pub mod http;
 pub mod listen_ws;
-pub mod matchmaker;
 pub mod park;
 pub mod peer;
 pub mod serve;
@@ -43,6 +43,10 @@ use drt_rtc::Cidr;
 
 use call::Dial;
 use peer::{ForwardSpec, HostSpec, Peer, PortMap};
+
+/// The shortest status token: a server reachable from anywhere answers
+/// whoever holds it with every name it holds.
+pub const STATUS_TOKEN_MIN: usize = 16;
 
 /// `drt p2p`'s command line. Each flag is one key of the `commands.p2p` block under
 /// its name (`-p` is `ports`, `-P` `forward_ports`, `-A` `all_ports`,
@@ -260,7 +264,36 @@ pub struct MatchRole {
     pub kv: Option<PathBuf>,
     /// `--status-token-file`, read: what `GET /v1/status` takes; none, no
     /// status.
-    pub status_token: Option<matchmaker::StatusToken>,
+    pub status_token: Option<StatusToken>,
+}
+
+/// A match server's status token, read and checked. Its `Debug` does not
+/// print it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StatusToken(pub String);
+
+impl std::fmt::Debug for StatusToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StatusToken(..)")
+    }
+}
+
+impl StatusToken {
+    /// The token as `what` names it, checked: it rides in `Authorization:
+    /// Bearer`, unescaped, so its characters are a topic token's.
+    pub fn parse(value: &str, what: &str) -> Result<StatusToken, String> {
+        let value = value.trim();
+        if value.len() < STATUS_TOKEN_MIN
+            || !value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-._~+/=".contains(c))
+        {
+            return Err(format!(
+                "{what}: a status token is {STATUS_TOKEN_MIN} or more of A-Z, a-z, 0-9 and -._~+/="
+            ));
+        }
+        Ok(StatusToken(value.to_string()))
+    }
 }
 
 /// The five roles (`doc/P2P.md` §2).
@@ -309,7 +342,7 @@ fn spelled(key: &str, from: From) -> String {
 /// before per key. Two roles in one invocation are refused by name and
 /// source, as `drt tunnel` refused two modes.
 pub fn resolve(config: &RootConfig, flags: &Args) -> Result<Resolved, String> {
-    resolve_with(config, flags, &crate::prompt::terminal)
+    resolve_with(config, flags, &drt_platform::prompt::terminal)
 }
 
 /// [`resolve`], with the terminal a `{"prompt": ..}` header is read from
@@ -752,7 +785,7 @@ pub fn resolve_with(
                 status_token: status_token
                     .map(|(secret, from)| {
                         let what = spelled("status_token", from);
-                        matchmaker::StatusToken::parse(&secret.resolve(&what, prompt)?, &what)
+                        StatusToken::parse(&secret.resolve(&what, prompt)?, &what)
                     })
                     .transpose()?,
             })
@@ -809,7 +842,7 @@ fn command_needs_a_port(command: &[String], maps: &[PortMap]) -> Result<(), Stri
 /// A file header's value is a [`Secret`], read here: a variable, a file, or
 /// the terminal. One a flag replaces is never read, so `--H` over a
 /// `{"prompt": ..}` header asks nobody.
-pub(crate) fn headers(
+pub fn headers(
     file: &BTreeMap<String, Secret>,
     flags: &[String],
     prompt: drt_config::secret::Prompter<'_>,
@@ -878,9 +911,9 @@ pub fn run(args: &Args, config: &RootConfig) -> Result<u8, String> {
         return Ok(0);
     }
     let resolved = resolve(config, args)?;
-    let roots = crate::roots::load_roots_named(resolved.extra_roots_key, &resolved.extra_roots)?;
+    let roots = drt_net::roots::load_roots_named(resolved.extra_roots_key, &resolved.extra_roots)?;
     if let Role::Match(m) = &resolved.role {
-        return matchmaker::run(m, config).map(|()| 0);
+        return crate::embedder::get().run_match(m, config).map(|()| 0);
     }
     let runtime = tokio::runtime::Runtime::new().map_err(|e| format!("a runtime: {e}"))?;
     let outcome = runtime.block_on(async {
@@ -1252,7 +1285,7 @@ mod tests {
     }
 
     fn no_terminal(what: &str, _: drt_config::secret::Echo) -> Result<String, String> {
-        Err(crate::prompt::no_terminal(what))
+        Err(drt_platform::prompt::no_terminal(what))
     }
 
     fn resolved_with(

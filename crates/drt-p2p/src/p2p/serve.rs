@@ -100,7 +100,7 @@ pub async fn start(
         // A REPL behind this host holds the config's ceiling; a TCP target
         // or another peer holds nothing of DRT's.
         caps: match spec {
-            ForwardSpec::Repl => crate::webrtc::caps_of(config),
+            ForwardSpec::Repl => crate::embedder::get().caps_of(config),
             _ => Vec::new(),
         },
         accept,
@@ -267,8 +267,8 @@ pub async fn listen(
 /// a project; otherwise none, and the record is stderr's alone.
 fn live_record_path(port: u16) -> Option<PathBuf> {
     let cwd = std::env::current_dir().ok()?;
-    let root = crate::drt_root::discover(&cwd, None)?;
-    Some(root.live().join(format!("p2p-{port}.record.json")))
+    let live = crate::embedder::get().live_dir(&cwd)?;
+    Some(live.join(format!("p2p-{port}.record.json")))
 }
 
 fn write_live_record(path: &std::path::Path, rtc: &str) {
@@ -300,14 +300,14 @@ pub fn state_dir() -> Result<PathBuf, String> {
 /// One row of `doc/P2P.md` §5's table, as what the host routes with: the
 /// forward, the named services, the `-` session's end signal, and the
 /// addresses a caller may name (a forward of several targets).
-pub(crate) type Sinks = (
+pub type Sinks = (
     Forward,
     Vec<(String, Sink)>,
     Option<oneshot::Receiver<()>>,
     Vec<drt_rtc::Entry>,
 );
 
-pub(crate) fn sinks(
+pub fn sinks(
     spec: &ForwardSpec,
     settings: &ServeSettings,
     config: &RootConfig,
@@ -425,13 +425,13 @@ pub(crate) fn sinks(
 /// deployment each session runs inside.
 struct ReplService {
     host_key: String,
-    keys: crate::sshd::Keys,
+    keys: Box<dyn crate::embedder::Keys>,
     config: Arc<RootConfig>,
 }
 
 impl ReplService {
     fn new(settings: &ServeSettings, config: &RootConfig) -> Result<ReplService, String> {
-        let keys = crate::sshd::Keys::from_sources(config, settings.authorized_keys.as_deref())?;
+        let keys = crate::embedder::get().keys(config, settings.authorized_keys.as_deref())?;
         if keys.is_empty() {
             eprintln!(
                 "drt p2p: the REPL's ssh service admits no key: name principals, or \
@@ -514,8 +514,9 @@ impl Service for ReplOverSsh {
                     match repl.keys.grants(&shell.key) {
                         Some(grants) => {
                             // Known only now: the key decided it.
-                            report.granted(&crate::webrtc::cap_names(&grants));
-                            crate::sshd::session(shell, grants, repl.config.clone())
+                            let embedder = crate::embedder::get();
+                            report.granted(&embedder.cap_names(&grants));
+                            embedder.ssh_session(shell, grants, repl.config.clone())
                         }
                         None => shell.close(1).await,
                     }
@@ -539,9 +540,10 @@ impl Service for ReplRaw {
         let repl = self.0.clone();
         Box::pin(async move {
             let (mine, theirs) = tokio::io::duplex(PIPE);
-            let grants = crate::config::ceiling(&repl.config);
-            report.granted(&crate::webrtc::cap_names(&grants));
-            crate::sshd::raw_session(Box::pin(mine), window, grants, repl.config.clone());
+            let embedder = crate::embedder::get();
+            let grants = embedder.ceiling(&repl.config);
+            report.granted(&embedder.cap_names(&grants));
+            embedder.raw_session(Box::pin(mine), window, grants, repl.config.clone());
             Ok(Box::pin(theirs) as _)
         })
     }
@@ -725,7 +727,7 @@ impl PeerInner {
 /// on one shared call to `peer`, the stream a `--listen` forwarder would
 /// open for a caller that named nothing (the peer's `drt+<service>://`
 /// service, else its default forward).
-pub(crate) fn peer_opener(
+pub fn peer_opener(
     peer: &Peer,
     settings: &ServeSettings,
     roots: &[CertificateDer<'static>],

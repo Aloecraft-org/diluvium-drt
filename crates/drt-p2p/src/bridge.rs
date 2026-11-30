@@ -422,7 +422,7 @@ where
 
 // depth: the `bridge` block under `drt start`
 
-impl crate::services::Service for WsBridge {
+impl drt_net::Service for WsBridge {
     // Per connection, as they happen: a `closed` carries the byte counts,
     // and a meter has no later report to recover them from.
     fn report(&mut self, push: &mut dyn FnMut(&str, &[u8]) -> bool) {
@@ -433,7 +433,7 @@ impl crate::services::Service for WsBridge {
 /// The `bridge` block under `drt start`, if the config names one.
 pub fn service(
     config: &drt_config::RootConfig,
-) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+) -> Result<Option<Box<dyn drt_net::Service>>, String> {
     let Some(cfg) = &config.bridge else {
         return Ok(None);
     };
