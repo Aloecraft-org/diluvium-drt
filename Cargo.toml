@@ -32,6 +32,7 @@ members = [
     "crates/drt-ssh-web",
     "crates/drt-sshd",
     "plugins/xmpp",
+    "plugins/aloelite",
 ]
 
 [workspace.package]

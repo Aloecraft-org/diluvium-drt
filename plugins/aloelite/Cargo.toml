@@ -1,0 +1,43 @@
+[package]
+name = "drt-plugin-aloelite"
+description = "aloelite's Mount API as a plugin: every operation on one volume file, in a process of its own"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The plugin's side of the channel, and the driver that serves a connector
+# over it.
+drt-plugin = { workspace = true }
+drt-connector = { workspace = true }
+drt-caps = { workspace = true }
+# `Secret`: the scope's PIN is resolved in this process.
+drt-config = { workspace = true }
+# The OS CSPRNG the engine mints ids, nonces and keys from.
+drt-platform = { workspace = true }
+async-trait = { workspace = true }
+rmpv = { workspace = true }
+rmp-serde = { workspace = true }
+serde = { workspace = true }
+serde_json = "1"
+rand_core = "0.10"
+# The Mount API, dispatched by name (aloelite-api), over the engine
+# (aloelite-core). Same commit as drt-platform's, so one aloelite-core and
+# one schema era are in a build: a volume this plugin writes is one the fs
+# scope's `volume_file` can mount, and back.
+aloelite-api = { git = "https://github.com/Aloecraft-org/aloelite", rev = "73f0615f24866a55150f8eab2315110902db2f30" }
+aloelite-core = { git = "https://github.com/Aloecraft-org/aloelite", rev = "73f0615f24866a55150f8eab2315110902db2f30" }
+# Matches drt-platform's and the sql connector's: a build holds one SQLite.
+rusqlite = { version = "0.40", features = ["bundled"] }
+
+[[bin]]
+name = "drt-plugin-aloelite"
+path = "src/main.rs"
+
+[dev-dependencies]
+# The host's side, driven by hand: a manifest, a `PluginConnector`, calls.
+pollster = "0.4"
+tempfile = "3"
+# The fs backend, to read a volume the plugin wrote.
+drt-platform = { workspace = true, features = ["aloelite"] }
