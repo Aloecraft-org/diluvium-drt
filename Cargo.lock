@@ -1883,7 +1883,7 @@ dependencies = [
 name = "drt-net"
 version = "0.8.1"
 dependencies = [
- "base64",
+ "base64 0.22.1",
  "clap",
  "drt-config",
  "drt-platform",
