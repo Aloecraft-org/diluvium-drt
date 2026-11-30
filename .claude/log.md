@@ -493,3 +493,24 @@ Done:
 - `examples/39-slow-work-in-a-worker`, in the gate and the config corpus.
 - Not touched: GUARANTEES.md (an owner path) does not name the SCRAM
   compare among the constant-time ones.
+
+## 2026-11-30 run: issue #134, WebAuthn as a plugin
+
+Plan: the owner chose (decision card, 18:36Z) a plugin on `webauthn-rs`
+over a built-in connector. Build it on the plugins thread's shape (#137,
+`served::run` over a `Connector`): `plugins/webauthn`, package and
+binary `drt-plugin-webauthn`, tests in the plugin's crate. One pull
+request into `dev` on claude/project-thread-cvxmpj, after #136 merged.
+
+Done:
+- #136 merged into `dev` at 566afa4 with all 15 checks green.
+- `webauthn-rs` 0.6.2 is pure Rust (no OpenSSL, about 228 crates); the
+  owner was told the OpenSSL reason given on the card was wrong.
+- The four calls from #134, challenge state kept in the plugin process,
+  the relying party id and origins as the plugin's scope.
+- Tests: the calls against `webauthn-authenticator-rs`'s software
+  passkey; the real binary through `PluginConnector`; and a guest under
+  a real `drt run` with the passkey as a second plugin, which runs when
+  `DRT_TEST_PLUGIN_DRT` names a drt and passed locally on a `full` build.
+- Not built: plugin binaries as release assets, and a CI job that sets
+  `DRT_TEST_PLUGIN_DRT` (both `.github`, the plugins thread's proposal).

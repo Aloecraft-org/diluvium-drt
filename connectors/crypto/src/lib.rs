@@ -20,7 +20,7 @@
 //! crypto/totp            {key, alg?, digits?, period?}                  -> {code, step, expires}
 //! crypto/totp_verify     {key, code, alg?, digits?, period?, window?, after?} -> {valid, step?|reason}
 //! crypto/totp_enroll     {key, account, issuer?, alg?, digits?, period?} -> {secret, uri}; the one call that hands out a seed
-//! crypto/scram_credential {password, salt?, iterations?}                  -> {salt, iterations, stored_key, server_key}
+//! crypto/scram_credential {password | secret, salt?, iterations?}         -> {salt, iterations, stored_key, server_key}
 //! crypto/scram_verify    {stored_key, server_key, auth_message, client_proof} -> {valid, server_signature?}
 //! ```
 //!
@@ -32,7 +32,7 @@
 //! ```text
 //! (no key)                the master's derived subkeys: HS256 for jwt, the hmac subkey for hmac
 //! crypto.signing_keys[]   a configured EdDSA key: jwt_sign, jwt_verify, public_key
-//! crypto.secrets[]        a peer's raw bytes: hmac, totp, totp_verify; refused by jwt_sign and totp_enroll
+//! crypto.secrets[]        a peer's raw bytes: hmac, totp, totp_verify, scram_credential {secret}; refused by jwt_sign and totp_enroll
 //! a derived label         this caller's: hmac, jwt (its alg), totp*, public_key when EdDSA
 //! args.jwks               public keys the caller hands in: jwt_verify only, EdDSA only
 //! ```
@@ -200,6 +200,12 @@
 //!   SCRAM's point, but together they are what an offline guess is run
 //!   against, so they are stored like a password hash. `salt` is 16 random
 //!   bytes unless one is passed (a migration, or a test vector).
+//! - **`secret` in place of `password` names a `crypto.secrets` entry**,
+//!   whose bytes are then the password: a first password the deployment
+//!   provisions (an admin's) becomes a stored credential without the
+//!   program ever reading it. Exactly one of the two is given. A configured
+//!   secret is at least sixteen bytes, so a shorter password cannot come
+//!   in this way.
 //! - **`scram_verify` takes no key by name.** `stored_key` and
 //!   `server_key` are the caller's own stored record, so a host-held key
 //!   would add nothing; the call exists because the compare is constant
@@ -215,7 +221,8 @@
 //! - **The password is hashed as the bytes given.** RFC 7677 asks for
 //!   SASLprep; this host does not normalise, so both sides must agree on
 //!   the form (NFKC before the call, as a browser would, or ASCII).
-//! - Both calls need no key, so a `verify_only` wiring answers them. The
+//! - Both calls need no key, so a `verify_only` wiring answers them
+//!   (`secret` aside: that wiring holds none). The
 //!   password is a call argument, so it is in the message log like every
 //!   argument: `ldap/bind`'s is too.
 //!
@@ -2143,16 +2150,46 @@ fn scram_b64_32(args: Option<&rmpv::Value>, call: &str, name: &str) -> Result<[u
 
 /// `crypto/scram_credential {password, salt?, iterations?}`: what a server
 /// stores for one password. Called when a password is set, never at login.
-fn do_scram_credential(args: Option<&rmpv::Value>) -> CallResult {
+fn do_scram_credential(keys: Option<&Keys>, args: Option<&rmpv::Value>) -> CallResult {
     const CALL: &str = "crypto/scram_credential";
-    let password = field(args, "password")
-        .and_then(as_str)
-        .filter(|p| !p.is_empty() && p.len() <= SCRAM_PASSWORD_MAX)
-        .ok_or_else(|| {
-            CallError::new(format!(
-                "{CALL}: args.password must be a string of 1..{SCRAM_PASSWORD_MAX} bytes"
-            ))
-        })?;
+    let password: &[u8] = match (field(args, "password"), field(args, "secret")) {
+        (Some(_), Some(_)) => {
+            return Err(CallError::new(format!(
+                "{CALL}: give args.password or args.secret, not both"
+            )))
+        }
+        (_, Some(named)) => {
+            let name = as_str(named).ok_or_else(|| {
+                CallError::new(format!(
+                    "{CALL}: args.secret must be a string naming a configured secret"
+                ))
+            })?;
+            let keys = keys.ok_or_else(|| {
+                CallError::new(format!(
+                    "{CALL}: this crypto connector is wired verify_only and holds no secret"
+                ))
+            })?;
+            match keys.secrets.iter().find(|(n, _)| n == name) {
+                Some((_, bytes)) => bytes,
+                None => {
+                    return Err(CallError::new(format!(
+                        "{CALL}: no configured secret is named '{}' \
+                         (config.connectors.crypto.secrets)",
+                        short(name)
+                    )))
+                }
+            }
+        }
+        (password, None) => password
+            .and_then(as_str)
+            .filter(|p| !p.is_empty() && p.len() <= SCRAM_PASSWORD_MAX)
+            .ok_or_else(|| {
+                CallError::new(format!(
+                    "{CALL}: args.password must be a string of 1..{SCRAM_PASSWORD_MAX} bytes"
+                ))
+            })?
+            .as_bytes(),
+    };
     let iterations = match field(args, "iterations") {
         None => SCRAM_ITERATIONS_DEFAULT,
         Some(v) => v
@@ -2180,7 +2217,7 @@ fn do_scram_credential(args: Option<&rmpv::Value>) -> CallResult {
                 ))
             })?,
     };
-    let salted = scram_hi(password.as_bytes(), &salt, iterations as u32);
+    let salted = scram_hi(password, &salt, iterations as u32);
     let client_key = hmac_sha256(&salted, b"Client Key");
     let stored_key = Sha256::digest(client_key);
     let server_key = hmac_sha256(&salted, b"Server Key");
@@ -2272,7 +2309,7 @@ impl Connector for CryptoConnector {
             return match call {
                 "crypto/random" => do_random(args),
                 "crypto/hash" => do_hash(args),
-                "crypto/scram_credential" => do_scram_credential(args),
+                "crypto/scram_credential" => do_scram_credential(None, args),
                 "crypto/scram_verify" => do_scram_verify(args),
                 _ if jwks => do_jwt_verify_jwks(args),
                 other => Err(CallError::new(format!(
@@ -2298,7 +2335,7 @@ impl Connector for CryptoConnector {
             "crypto/totp" => do_totp(self, &keys, asker.caller, args),
             "crypto/totp_verify" => do_totp_verify(self, &keys, asker.caller, args),
             "crypto/totp_enroll" => do_totp_enroll(self, &keys, asker.caller, args),
-            "crypto/scram_credential" => do_scram_credential(args),
+            "crypto/scram_credential" => do_scram_credential(Some(&keys), args),
             "crypto/scram_verify" => do_scram_verify(args),
             other => Err(CallError::new(format!(
                 "the crypto connector has no call '{other}'"
