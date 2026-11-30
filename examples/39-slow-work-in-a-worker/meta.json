@@ -1,0 +1,8 @@
+{
+  "name": "39-slow-work-in-a-worker",
+  "teaches": "A program on the http listener serves one message at a time, so slow work goes to a spawned worker: the request is pushed to it, its answer lands on the parent's inbox, and other requests are answered in between.",
+  "cmd": "./demo.sh",
+  "needs_network": false,
+  "needs_listener": true,
+  "normalise": []
+}

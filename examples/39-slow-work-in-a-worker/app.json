@@ -1,0 +1,8 @@
+{
+  "_comment": "One http listener and a program that may spawn. `lifecycle` is the grant behind host.spawn and host.ref.",
+  "program": { "path": "app.dlua" },
+  "caps": [{ "capability": "lifecycle" }],
+  "listeners": [
+    { "scheme": "http", "address": "127.0.0.1:18539" }
+  ]
+}

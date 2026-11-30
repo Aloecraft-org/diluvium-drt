@@ -473,3 +473,23 @@ Done:
   one `features` job now (the matrix became a loop), so the file named
   checks that no longer run. It names `features`.
 - `dev` created from main at 83c9579 (v0.8.0).
+
+## 2026-11-30 run: issue #134, the pieces Aloepass needs (SCRAM, a worker, timers)
+
+Plan: #134 lists four missing pieces. Two are small and go in one pull
+request into `dev` (branch claude/project-thread-cvxmpj): the SCRAM
+server half in `crypto`, and the pattern for slow work, which exists
+(`host.spawn`, `child.push`, `host.ref`, `endpoint.bind`) but had no
+example. Timers are a pointer: `queue.wait(queues, ms)` is the wake, and
+there is no wake across a hibernation. WebAuthn is the large one and
+whether it is a built-in connector or a plugin is the owner's call, so
+it is asked, not started.
+
+Done:
+- `crypto/scram_credential` and `crypto/scram_verify`, base64 as SCRAM
+  carries it, answered under `verify_only` too. `tests/scram.rs` checks
+  RFC 7677 §3's exchange and a client written from RFC 5802 there.
+  Run through `drt start` by hand with the RFC vector.
+- `examples/39-slow-work-in-a-worker`, in the gate and the config corpus.
+- Not touched: GUARANTEES.md (an owner path) does not name the SCRAM
+  compare among the constant-time ones.
