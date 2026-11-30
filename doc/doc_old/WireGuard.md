@@ -182,7 +182,7 @@ seconds) from "a peer answered, and nothing listens there" (it was
 refused).
 
 The pump under it has six rules, stated at the top of
-`crates/drt/src/userspace.rs` so they are not re-learned: claim first
+`crates/drt-net/src/userspace.rs` so they are not re-learned: claim first
 and splice second, so a refused dial closes the local socket at once;
 half-close is real in both directions, so `printf … | ssh` gets its
 answer; bytes move only when the stack can take them, 64 KiB each way; a

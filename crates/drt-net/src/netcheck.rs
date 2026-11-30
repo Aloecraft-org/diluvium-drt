@@ -1667,7 +1667,7 @@ mod block {
 // depth: the `netcheck` block under `drt start`
 
 #[cfg(feature = "netcheck")]
-impl crate::services::Service for NetcheckBridge {
+impl crate::Service for NetcheckBridge {
     // A dropped verdict is superseded by the next measurement, which is why
     // this drops rather than holds -- see `NetcheckBridge::report`.
     fn report(&mut self, push: &mut dyn FnMut(&str, &[u8]) -> bool) {
@@ -1677,9 +1677,7 @@ impl crate::services::Service for NetcheckBridge {
 
 /// The `netcheck` block under `drt start`, if the config names one.
 #[cfg(feature = "netcheck")]
-pub fn service(
-    config: &drt_config::RootConfig,
-) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+pub fn service(config: &drt_config::RootConfig) -> Result<Option<Box<dyn crate::Service>>, String> {
     let Some(cfg) = &config.netcheck else {
         return Ok(None);
     };

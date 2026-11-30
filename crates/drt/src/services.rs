@@ -3,7 +3,7 @@
 //! ## surface block
 //!
 //! - Entry points: [`Service`], what a running block is to the drive
-//!   loop; [`start`], every block the config names, started; [`Running`],
+//!   loop (`drt_net`'s, re-exported); [`start`], every block the config names, started; [`Running`],
 //!   what `start` hands back and the loop iterates each pass.
 //! - Configurable values: none of this file's own. Each row's `strict` is
 //!   the one a human might change.
@@ -23,36 +23,13 @@
 //!
 //! # What a service is
 //!
-//! Something with its own runtime on its own thread, beside the drive
-//! loop, which is synchronous. It never touches the swarm. Once a pass the
-//! loop hands it two closures over the root program's queues: `pop`, to
-//! read what the program said to it, and `push`, to say something to the
-//! program. Both are non-blocking, which is what lets a synchronous loop
-//! serve an asynchronous relay without either waiting on the other.
+//! [`Service`], which lives in `drt-net` (`drt_net::service`) with the
+//! blocks that moved there and is re-exported here, so a block that stays
+//! in this crate implements the same trait.
 
 use drt_config::RootConfig;
 
-/// A running block, as the drive loop sees it. Both methods are called
-/// once per pass, `collect` first, and neither may wait.
-///
-/// The defaults do nothing, for a block that only carries: `tunnel` has no
-/// counters to report and no questions to ask, and is held only so that it
-/// lives as long as the deployment does.
-pub trait Service {
-    /// Read what the root program said to this service since last pass.
-    /// `pop` takes one message off the named queue of the root, or `None`
-    /// when the queue is empty or not declared.
-    fn collect(&mut self, pop: &mut dyn FnMut(&str) -> Option<Vec<u8>>) {
-        let _ = pop;
-    }
-
-    /// Say what this service has to say to the root program. `push` puts
-    /// one message on the named queue of the root and answers whether it
-    /// landed; a service decides for itself what a dropped one costs.
-    fn report(&mut self, push: &mut dyn FnMut(&str, &[u8]) -> bool) {
-        let _ = push;
-    }
-}
+pub use drt_net::Service;
 
 /// How a row starts its service from the root config: `None` when the
 /// config does not name its block, which is most blocks in most configs.

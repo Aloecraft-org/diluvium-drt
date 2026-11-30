@@ -97,7 +97,7 @@ Named `--extra-root` and not `--ca-file`, because PR #22's sibling landed
 two names, on two verbs of one binary, is a wart that gets harder to remove
 later.
 
-**One loader for both.** `tunnel::load_roots` moved to `crates/drt/src/roots.rs`,
+**One loader for both.** `tunnel::load_roots` moved to `crates/drt-net/src/roots.rs`,
 gated on `any(feature = "tunnel", feature = "netcheck")` — both features
 already pull `tokio-rustls` and `webpki-roots`
 (`crates/drt/Cargo.toml:174`, `:220`), so the gate costs nothing. `roots::store`
@@ -254,7 +254,7 @@ the old behaviour reachable as a setting rather than deleting it, since
 **#15** — swept at the same time and the same story: all three of its
 fixes shipped in **v0.5.0rc6**, with tests. The held one-shot reports
 landed close to the submitted patch but **bounded** (`HELD_MAX = 64`,
-`crates/drt/src/wireguard.rs:139`), dropping the newest past the cap rather
+`crates/drt-net/src/wireguard.rs:139`), dropping the newest past the cap rather
 than the oldest, because the report a program blocks on is the mapping and
 the mapping is sent first. `peers = {}` was fixed past what it asked for —
 one `list()` helper (`crates/drt/src/config.rs:145`) that resolves Lua's

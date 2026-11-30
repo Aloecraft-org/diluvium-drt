@@ -1,0 +1,77 @@
+[package]
+name = "drt-net"
+description = "The network services drt serves and diagnoses with: STUN, TURN, the relay, WireGuard and netcheck, each with its verb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# Each verb's flags are a `clap::Args` in the module the verb is about
+# (`drt`'s `verbs.rs` holds the table that names them).
+clap = { workspace = true }
+# What a service says to the root program is msgpack, and so is what it
+# reads back.
+rmpv = { workspace = true }
+# `netcheck`'s report, as `--json` prints it.
+serde_json = "1"
+drt-config = { workspace = true }
+# Entropy for a generated key, the privilege question before an interface
+# is made, and the terminal a `{"prompt": ..}` key is read from.
+drt-platform = { workspace = true, features = ["prompt"] }
+# The STUN and TURN protocols themselves: this crate is their wiring.
+ego_transport = { workspace = true, optional = true }
+# The WireGuard device, and the allowed-ips type on its peers.
+gotatun = { workspace = true, optional = true }
+ipnetwork = { workspace = true, optional = true }
+# The TURN client a WireGuard device falls back through when the NAT cannot
+# be punched, and which `drt`'s TURN tests allocate through.
+turn = { version = "0.17", optional = true }
+webrtc-util = { version = "0.17", optional = true }
+# The userspace IP side of the WireGuard device (src/userspace.rs): a
+# TCP/IP stack inside the process, so `mode = "userspace"` needs no
+# interface and no privilege. `std` for heap-backed socket buffers, `async`
+# for the wakers the pump waits on, `medium-ip` because what crosses the
+# channels is raw IP with nothing framed around it, and both families
+# because `wireguard_mapping.local` already reports both.
+smoltcp = { version = "0.14", default-features = false, features = ["std", "alloc", "async", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp"], optional = true }
+base64 = { version = "0.22", optional = true }
+# The relay's WebSocket stack, pinned to the version `drt`'s tunnel and
+# bridge build, so one stack is linked. `rustls-tls-webpki-roots` is what
+# makes `wss://` work at all (see the same line in `crates/drt/Cargo.toml`).
+tokio-tungstenite = { version = "0.24", optional = true, features = ["rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, optional = true }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "io-std", "io-util", "net", "sync", "time", "macros"], optional = true }
+# The reflect fetch's TLS and the `--extra-root` trust anchors. Pinned to
+# what `connectors/rest` already builds, so `full` links one stack.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
+webpki-roots = { version = "0.26", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+# `roots`' tests write a self-signed certificate to load back.
+rcgen = "0.13"
+
+[features]
+# With none of these the crate is `service::Service` and netcheck's
+# verdict table, which is what a page or a `slim` build links. Each
+# feature below is named as `drt`'s is, and `drt`'s forwards to it.
+default = []
+# PEM trust anchors for a verb that dials TLS from a flag (src/roots.rs).
+# Its own feature because `drt`'s tunnel and p2p want it with neither
+# service below.
+roots = ["dep:tokio-rustls", "dep:webpki-roots"]
+# The STUN binding server: UDP and stateless, a runtime to own the socket.
+stun = ["dep:tokio", "dep:ego_transport"]
+# `drt netcheck`, the verb, and the reflect fetch. It implies `stun`: the
+# decisive measurement is the UDP mapping.
+netcheck = ["stun", "roots"]
+# The rendezvous relay: parked WSS legs paired by label and spliced.
+relay = ["dep:tokio", "dep:tokio-tungstenite", "dep:futures-util"]
+# The TURN relay, on ego-transport's server.
+turn = ["dep:ego_transport", "dep:tokio"]
+# A TURN client: `wireguard`'s fallback transport at runtime, and what
+# `drt`'s TURN tests allocate through.
+turn-client = ["dep:turn", "dep:webrtc-util"]
+# A WireGuard peer in the process, on gotatun, with the userspace stack.
+wireguard = ["dep:gotatun", "dep:ipnetwork", "dep:base64", "dep:tokio", "turn-client", "dep:smoltcp"]
