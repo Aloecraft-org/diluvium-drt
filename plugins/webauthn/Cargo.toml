@@ -1,0 +1,45 @@
+[package]
+name = "drt-plugin-webauthn"
+description = "The webauthn plugin: passkey registration and assertion, checked outside the drt binary"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+rmpv = { workspace = true }
+serde = { workspace = true }
+drt-caps = { workspace = true }
+drt-connector = { workspace = true }
+drt-plugin = { workspace = true }
+# The ceremonies themselves: CBOR, COSE, the attestation formats and the
+# signature checks. This is the reason the family is a plugin: about two
+# hundred crates that no other part of drt needs. Pure Rust, no OpenSSL.
+webauthn-rs = "0.6"
+# What crosses the frames is the JSON a browser's WebAuthn API reads and
+# writes, as text.
+serde_json = "1"
+url = "2"
+# A credential id, spelled as the page spells it.
+base64 = "0.22"
+# A user handle is a UUID to webauthn-rs; `v5` makes one from any user id.
+uuid = { version = "1", features = ["v4", "v5"] }
+
+[dev-dependencies]
+pollster = "0.4"
+base64 = "0.22"
+tempfile = "3"
+# A software authenticator, so the tests answer a challenge the way a
+# browser's passkey would, with code this crate did not write.
+webauthn-authenticator-rs = { version = "0.6", default-features = false, features = ["softpasskey"] }
+
+# Under a real `drt`, with a software authenticator as a second plugin
+# (tests/under_drt.rs). No harness: the test binary is that second plugin.
+[[test]]
+name = "under_drt"
+harness = false
+
+[[bin]]
+name = "drt-plugin-webauthn"
+path = "src/main.rs"

@@ -1,0 +1,13 @@
+added:
+  - |
+    A `webauthn` plugin, `drt-plugin-webauthn` (`plugins/webauthn`):
+    passkey registration and sign-in, checked by `webauthn-rs` in a
+    process of its own. `webauthn/register_begin` and
+    `webauthn/assert_begin` answer a `challenge_id` and the `options` a
+    page hands `navigator.credentials`; `webauthn/register_finish` and
+    `webauthn/assert_finish` take the page's `response` and answer
+    `{valid, ...}`. The program stores each `credential` and hands it
+    back at sign-in. The relying party id and the allowed origins are the
+    plugin's scope, so a deployment states them and a program cannot. It
+    is built from source (`cargo build -p drt-plugin-webauthn`); releases
+    do not carry plugin binaries yet.
