@@ -47,7 +47,7 @@
 //   call a signalling server holds for one name (doc/DRT-Signalling.md
 //   §4, §5) and follows a `pair` entry under `options.pair` (§6.2);
 //   `parsePairRule(text)` and `pairAllows(rule, here, server, name)`, the
-//   consent rule, the twin of PairRule in crates/drt/src/p2p/park.rs;
+//   consent rule, the twin of PairRule in crates/drt-p2p/src/p2p/park.rs;
 //   Session.connect(host, port)
 //   or Session.connect(service) -> Stream {id, readable, writable, close(),
 //   closed}; `options.services`, name -> (stream, session), for what a page

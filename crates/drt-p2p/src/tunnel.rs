@@ -452,7 +452,7 @@ pub async fn connect(
         None
     } else {
         let config = tokio_rustls::rustls::ClientConfig::builder()
-            .with_root_certificates(crate::roots::store(extra_roots))
+            .with_root_certificates(drt_net::roots::store(extra_roots))
             .with_no_client_auth();
         Some(Connector::Rustls(Arc::new(config)))
     };
@@ -464,7 +464,7 @@ pub async fn connect(
 
 /// Pump bytes both ways until either side closes: `bridge::pump`, whose
 /// byte counts no tunnel mode reports.
-pub(crate) async fn pump<S, T>(stream: S, ws: Ws<T>) -> Result<(), String>
+pub async fn pump<S, T>(stream: S, ws: Ws<T>) -> Result<(), String>
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
     T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -714,7 +714,7 @@ async fn park_once(
 /// claimed bytes, or `None` when the relay dropped it unclaimed. The half
 /// of a park that does not know what the leg will carry, so `drt p2p
 /// --park wss://` runs it too.
-pub(crate) async fn park_leg(
+pub async fn park_leg(
     url: &str,
     extra_roots: &[CertificateDer<'static>],
     headers: &[(String, String)],
@@ -832,7 +832,7 @@ impl TunnelBridge {
     pub fn start(config: &drt_config::TunnelConfig) -> Result<TunnelBridge, String> {
         let resolved = resolve(Some(config), &Flags::default())?;
         let roots =
-            crate::roots::load_roots_named(resolved.extra_roots_key, &resolved.extra_roots)?;
+            drt_net::roots::load_roots_named(resolved.extra_roots_key, &resolved.extra_roots)?;
         let rt = tokio::runtime::Runtime::new()
             .map_err(|e| format!("the tunnel needs a runtime: {e}"))?;
         let mode = resolved.mode;
@@ -856,12 +856,12 @@ impl TunnelBridge {
 // It only carries: no counters to report and no questions to ask, so both
 // of the trait's defaults are the whole of its part in a pass. It is held
 // for the deployment's life because dropping it stops the tunnel.
-impl crate::services::Service for TunnelBridge {}
+impl drt_net::Service for TunnelBridge {}
 
 /// The `tunnel` block under `drt start`, if the config names one.
 pub fn service(
     config: &drt_config::RootConfig,
-) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+) -> Result<Option<Box<dyn drt_net::Service>>, String> {
     let Some(cfg) = &config.tunnel else {
         return Ok(None);
     };
@@ -974,7 +974,7 @@ pub fn verb(args: &Verb, config: &drt_config::RootConfig) -> std::process::ExitC
     // connection -- named as the flag or the config key, whichever
     // the operator wrote.
     let roots =
-        match crate::roots::load_roots_named(resolved.extra_roots_key, &resolved.extra_roots) {
+        match drt_net::roots::load_roots_named(resolved.extra_roots_key, &resolved.extra_roots) {
             Ok(roots) => roots,
             Err(e) => {
                 eprintln!("drt tunnel: {e}");

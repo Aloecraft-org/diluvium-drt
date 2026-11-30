@@ -1509,6 +1509,7 @@ dependencies = [
  "drt-connector-xmpp",
  "drt-hostcall",
  "drt-net",
+ "drt-p2p",
  "drt-platform",
  "drt-plugin",
  "drt-rtc",
@@ -1883,7 +1884,7 @@ dependencies = [
 name = "drt-net"
 version = "0.8.1"
 dependencies = [
- "base64",
+ "base64 0.22.1",
  "clap",
  "drt-config",
  "drt-platform",
@@ -1902,6 +1903,27 @@ dependencies = [
  "turn",
  "webpki-roots 0.26.11",
  "webrtc-util",
+]
+
+[[package]]
+name = "drt-p2p"
+version = "0.8.1"
+dependencies = [
+ "base64 0.22.1",
+ "clap",
+ "drt-caps",
+ "drt-config",
+ "drt-net",
+ "drt-platform",
+ "drt-rtc",
+ "drt-sshd",
+ "futures-util",
+ "rmpv",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
 ]
 
 [[package]]

@@ -4,9 +4,6 @@
 /// Everything before a deployment's first step: find the root, resolve, gate
 /// on consent, wire. The one place drt-config, drt_root and the gate meet.
 pub mod boot;
-// The `bridge` block: websockify's job, WebSockets in, one TCP target out.
-#[cfg(feature = "bridge")]
-pub mod bridge;
 /// The command surface, parsed and assembled once for every host.
 pub mod cli;
 pub mod config;
@@ -66,14 +63,14 @@ pub mod ldap;
 // The one resolution per process of an xmpp scope's password.
 #[cfg(feature = "connector-xmpp")]
 pub mod xmpp;
-// `drt p2p`: one verb for peer-to-peer sessions (doc/P2P.md).
+// `drt p2p`: one verb for peer-to-peer sessions (doc/P2P.md). `drt-p2p`'s,
+// with this crate as the runtime behind it, and `--match`, which runs a
+// deployment and so stays here.
 #[cfg(feature = "p2p")]
 pub mod p2p;
 // `drt kv`: the signalling server's kv store (doc/DRT-Signalling.md §10).
 #[cfg(feature = "p2p")]
 pub mod kv;
-#[cfg(feature = "tunnel")]
-pub mod tunnel;
 // The WebRTC host inside `drt start` (doc/BrowserAccess.md).
 /// The verbs a profile may leave out as one table, and the clap glue that
 /// makes each row an ordinary subcommand.
@@ -110,3 +107,47 @@ pub use drt_net::wireguard;
 /// The terminal a `{"prompt": ..}` secret is read from, and the refusal
 /// when there is none.
 pub use drt_platform::prompt;
+
+// `bridge` and `tunnel` live in `drt-p2p` with the p2p roles they are
+// knotted to. Each keeps its path here. The functions written out below
+// are the ones that can run as `drt p2p`, so they name this runtime first
+// (`p2p::install`); a build without `p2p` has nothing to name.
+
+/// The `bridge` block: websockify's job, WebSockets in, one target out.
+#[cfg(feature = "bridge")]
+pub mod bridge {
+    pub use drt_p2p::bridge::*;
+
+    /// [`drt_p2p::bridge::service`], the `bridge` block under `drt start`.
+    /// A bridge whose target is a peer opens it as `drt p2p` would.
+    pub fn service(
+        config: &drt_config::RootConfig,
+    ) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+        #[cfg(feature = "p2p")]
+        crate::p2p::install();
+        drt_p2p::bridge::service(config)
+    }
+}
+
+/// `drt tunnel`, and the `tunnel` block.
+#[cfg(feature = "tunnel")]
+pub mod tunnel {
+    pub use drt_p2p::tunnel::*;
+
+    /// [`drt_p2p::tunnel::verb`]. Every mode of `drt tunnel` with a `drt
+    /// p2p` form runs as that.
+    pub fn verb(args: &Verb, config: &drt_config::RootConfig) -> std::process::ExitCode {
+        #[cfg(feature = "p2p")]
+        crate::p2p::install();
+        drt_p2p::tunnel::verb(args, config)
+    }
+
+    /// [`drt_p2p::tunnel::service`], the `tunnel` block under `drt start`.
+    pub fn service(
+        config: &drt_config::RootConfig,
+    ) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+        #[cfg(feature = "p2p")]
+        crate::p2p::install();
+        drt_p2p::tunnel::service(config)
+    }
+}
