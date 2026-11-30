@@ -59,10 +59,9 @@ VM, so what limits a remote command is `timeout_ms` and `max_output_bytes`, and
 past either the call errors. An `ok` reply is `{exit, stdout, stderr}`, with
 `exit` absent rather than faked if the channel closed without one.
 
-Everything this directory runs is the config half, and that half is real. The
-call itself wants a reachable sshd — and in v0.4.0 it gets nowhere near one:
-`ssh/exec` reaches for a tokio reactor no guest loop runs, and the process
-panics instead of answering.
+Everything this directory runs is the config half. The call itself wants a
+reachable sshd and a key of yours, which an example cannot ship;
+`connectors/ssh/tests/exec.rs` is where it runs against a real SSH server.
 
 ## If you wanted a shell, not a hostcall
 
