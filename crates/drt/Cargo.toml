@@ -110,8 +110,21 @@ drt-connector-data = { workspace = true, optional = true }
 ego_cli = { workspace = true, optional = true }
 futures-executor = { version = "0.3", default-features = false, features = ["std"], optional = true }
 
+# A program calling a plugin through a real `drt run`. No libtest harness,
+# because the test binary is also the plugin `drt` starts: libtest's `main`
+# would refuse the dial flag (tests/plugin_run.rs).
+[[test]]
+name = "plugin_run"
+harness = false
+required-features = ["plugins"]
+
 [dev-dependencies]
 tempfile = "3"
+# The plugin's side of the channel, for the test that is one
+# (tests/plugin_run.rs). Beside the optional dependency above rather than
+# instead of it: a dev-dependency cannot be optional.
+drt-plugin = { workspace = true }
+rmpv = { workspace = true }
 # Driving one dispatch to completion in a test, the way drt-connector's own
 # tests do. No runtime is wanted here: the call under test answers on its
 # first poll by construction.
@@ -169,7 +182,7 @@ libc = "0.2"
 # connector is its own gate so a profile is a feature list, not a fork.
 default = ["slim"]
 slim = ["connector-time", "connector-fs", "connector-crypto", "connector-aloecrypt", "listen", "cli"]
-full = ["slim", "aloelite", "connector-ssh", "connector-sql", "connector-rest", "connector-ssmtp", "connector-ldap", "connector-xmpp", "connector-exec", "connector-socket", "connector-ws", "connector-net", "connector-kv", "connector-data", "bridge", "tunnel", "relay", "stun", "netcheck", "turn", "wireguard", "webrtc", "numeric", "sshd", "p2p"]
+full = ["slim", "aloelite", "connector-ssh", "connector-sql", "connector-rest", "connector-ssmtp", "connector-ldap", "connector-xmpp", "connector-exec", "connector-socket", "connector-ws", "connector-net", "connector-kv", "connector-data", "plugins", "bridge", "tunnel", "relay", "stun", "netcheck", "turn", "wireguard", "webrtc", "numeric", "sshd", "p2p"]
 # The portable build (doc/Wasm.md D2): what `drt` carries on
 # wasm32-wasip2, under wasmtime. Every connector here compiles for that
 # target with no source change and is exercised by the examples gate
@@ -269,7 +282,10 @@ connector-xmpp = ["dep:drt-connector-xmpp", "runtime"]
 connector-exec = ["dep:drt-connector-exec"]
 # The plugin channel: a connector backing that is a subprocess speaking
 # msgpack frames rather than code compiled in. Native only, because every
-# transport that starts a program is.
+# transport that starts a program is. In `full`, and nowhere else: it is
+# how a family reaches a deployment without a new binary, and a binary
+# that cannot start a program is a smaller thing to trust (exec's reason).
+# Off until a config names a `plugins` block.
 plugins = ["dep:drt-plugin"]
 # Node-owned stream sockets: `host:socket/listen|accept|read|write|close`
 # (doc/Plan-0.7.0.md §3). A socket is held by the node that opened it,

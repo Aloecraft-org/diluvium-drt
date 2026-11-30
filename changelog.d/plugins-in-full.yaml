@@ -1,0 +1,12 @@
+added:
+  - |
+    `full` carries the plugin channel. A `plugins` block in a config wires a
+    hostcall family to a program `drt` starts on that family's first call,
+    with no rebuild of `drt`. It was behind the non-default `plugins`
+    feature and in no release binary. `slim`, `wasi` and `web` still refuse
+    a `plugins` block by name.
+  - |
+    `drt_plugin::plugin::serve`, a plugin's whole `main`: it obtains the
+    stream `drt` offered (dial-back for the `spawn` transport, fd 3 for
+    `process`) and answers each call with a handler. `connect` and
+    `serve_on` are its two halves for a plugin that drives its own loop.

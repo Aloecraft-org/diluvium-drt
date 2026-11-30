@@ -129,7 +129,7 @@ pub fn boot_with(
         // Rule 1. Nothing about a root applies, and neither does consent.
         let mut config = crate::config::load(config_flag)?;
         if config_flag.is_none() {
-            crate::cli::local_defaults(&mut config);
+            crate::connectors::local_defaults(&mut config);
         }
         if let Some(name) = profile {
             return Err(format!(
@@ -244,7 +244,7 @@ pub fn boot_with(
 // depth: the pieces, each one rule
 
 fn wire(config: &RootConfig) -> Result<drt_connector::Dispatcher, String> {
-    let registry = crate::cli::wire_connectors(config)?;
+    let registry = crate::connectors::wire_connectors(config)?;
     crate::config::validate(config)?;
     crate::config::validate_grants(config, &registry)?;
     Ok(drt_connector::Dispatcher::new(registry))

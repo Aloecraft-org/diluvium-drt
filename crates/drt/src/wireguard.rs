@@ -69,7 +69,10 @@
 //!
 //! ## surface block
 //!
-//! - Entry points: [`WireguardBridge`] (`drt start`), [`bind`] and [`bind_userspace`]
+//! - Entry points: [`Verb`] and [`verb`], `drt wg` and its three actions
+//!   ([`WgAction`]), a row of `verbs::VERBS`;
+//!   [`service`], the block as a row of `services::SERVICES`;
+//!   [`WireguardBridge`] (`drt start`), [`bind`] and [`bind_userspace`]
 //!   (one per `mode`), [`WireguardBridge::start`],
 //!   [`WireguardBridge::report`] and [`WireguardBridge::collect`]
 //!   (`drt start`), and [`drive`], the task both run.
@@ -2562,4 +2565,248 @@ fn encode(value: &rmpv::Value) -> Vec<u8> {
     let mut out = Vec::new();
     rmpv::encode::write_value(&mut out, value).expect("a wireguard report encodes");
     out
+}
+
+// depth: the `wireguard` block under `drt start`
+
+impl crate::services::Service for WireguardBridge {
+    // Orders first, then reports: an endpoint the program set this pass
+    // should be applied before the snapshot that will be read as evidence
+    // it was.
+    fn collect(&mut self, pop: &mut dyn FnMut(&str) -> Option<Vec<u8>>) {
+        WireguardBridge::collect(self, pop);
+    }
+
+    fn report(&mut self, push: &mut dyn FnMut(&str, &[u8]) -> bool) {
+        WireguardBridge::report(self, push);
+    }
+}
+
+/// The `wireguard` block under `drt start`, if the config names one.
+pub fn service(
+    config: &drt_config::RootConfig,
+) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+    let Some(cfg) = &config.wireguard else {
+        return Ok(None);
+    };
+    let bridge = WireguardBridge::start(cfg)?;
+    eprintln!(
+        "drt wg: {} up on port {}, public key {}",
+        bridge.interface(),
+        bridge.listen_port(),
+        bridge.public_key()
+    );
+    Ok(Some(Box::new(bridge)))
+}
+
+// depth: the `drt wg` verb, three things that are not serving
+
+/// The WireGuard toolbox: make a key, read a public key off one, and
+/// say what is wrong with a `wireguard` block. None of the three needs
+/// a privilege, and none of them serves.
+///
+/// Serving is `drt start` with a `wireguard` block, whose program is
+/// `stdlib:wg` when it only reports. This used to be bare `drt wg`,
+/// back when a block with no program had no other way to run.
+///
+/// Creating the interface needs CAP_NET_ADMIN or root on Linux, root
+/// on macOS, and wintun.dll on Windows -- so it is `start` that needs
+/// them, and nothing here does.
+#[derive(clap::Args)]
+pub struct Verb {
+    #[command(subcommand)]
+    pub action: WgAction,
+}
+
+/// What `drt wg` does. All three are diagnostics or key handling, and the
+/// serving that used to sit beside them is `drt start` now.
+#[derive(clap::Subcommand)]
+pub enum WgAction {
+    /// Print a fresh key pair: the private key on the first line, its
+    /// public key on the second. `wg genkey | wg pubkey` without
+    /// wireguard-tools, which is the point -- a block that needed those
+    /// installed to produce a key would not have removed the dependency.
+    Keygen,
+    /// Print the public key of a private key read from stdin -- `wg pubkey`,
+    /// and the half `keygen` cannot give you for a key you already have.
+    /// A key kept in a secret store has to be nameable to a peer without
+    /// being pasted into a terminal, and this is how.
+    Pubkey,
+    /// Read the `wireguard` block, say what is wrong with it, and stop.
+    ///
+    /// Creating the interface needs a privilege; being told the config is
+    /// wrong should not. This runs every check `drt wg` runs before it
+    /// touches the interface -- keys, addresses, CIDRs, ports -- and prints
+    /// the warnings a running device would print, so a config can be
+    /// written and checked anywhere and only deployed where it is allowed.
+    Check,
+}
+
+/// Run `drt wg`. `check` reads the config's `wireguard` block; the two
+/// key verbs read nothing of it.
+pub fn verb(args: &Verb, config: &drt_config::RootConfig) -> std::process::ExitCode {
+    use std::process::ExitCode;
+    match args.action {
+        WgAction::Keygen => {
+            // Two lines, in the order a config wants them, and on stdout
+            // so `drt wg keygen | head -1` is a private key and nothing
+            // else. A key printed among prose is a key someone will paste
+            // with the prose.
+            let (private, public) = crate::wireguard::keygen();
+            println!("{private}");
+            println!("{public}");
+            ExitCode::SUCCESS
+        }
+        WgAction::Pubkey => {
+            let mut key = String::new();
+            if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut key) {
+                eprintln!("drt wg pubkey: cannot read the key from stdin: {e}");
+                return ExitCode::FAILURE;
+            }
+            // The label is the field a reader would go and look at, not the
+            // verb they just typed: `parse_key` prefixes it, and "drt wg
+            // pubkey: drt wg pubkey: ..." helps nobody.
+            match crate::wireguard::parse_key("the key on stdin", &key) {
+                Ok(bytes) => {
+                    println!(
+                        "{}",
+                        crate::wireguard::public_key(&gotatun::x25519::StaticSecret::from(bytes))
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("drt wg pubkey: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        WgAction::Check => {
+            let Some(wg_config) = config.wireguard.clone() else {
+                eprintln!("drt wg check: the config names no `wireguard` block");
+                return ExitCode::FAILURE;
+            };
+            match crate::wireguard::validate(&wg_config) {
+                Ok(warnings) => {
+                    for warning in &warnings {
+                        eprintln!("drt wg check: {warning}");
+                    }
+                    // A warning is not a failure: the config works the
+                    // moment the route exists, and an exit code that said
+                    // otherwise would fail a deploy over a note.
+                    let userspace = wg_config.mode == drt_config::WireguardMode::Userspace;
+                    println!(
+                        "ok: {} on port {}, {} peer(s){}",
+                        if userspace {
+                            "userspace"
+                        } else {
+                            &wg_config.interface
+                        },
+                        wg_config.listen_port,
+                        wg_config.peers.len(),
+                        if warnings.is_empty() {
+                            String::new()
+                        } else {
+                            format!(", {} warning(s)", warnings.len())
+                        }
+                    );
+                    // What the mode reaches, from the config alone. No
+                    // port is bound: `check` promises not to create
+                    // anything, and a bound-and-released TCP port is a
+                    // side effect it should keep not having.
+                    if userspace {
+                        let forwards: Vec<String> = wg_config
+                            .forward
+                            .iter()
+                            .map(|f| format!("{} -> {}", f.bind, f.to))
+                            .collect();
+                        let exposes: Vec<String> = wg_config
+                            .expose
+                            .iter()
+                            .map(|e| format!("{} -> {}", e.tunnel, e.to))
+                            .collect();
+                        println!(
+                            "    no interface; {}{}{}",
+                            if forwards.is_empty() {
+                                String::new()
+                            } else {
+                                format!("forwards {}", forwards.join(", "))
+                            },
+                            if forwards.is_empty() || exposes.is_empty() {
+                                ""
+                            } else {
+                                "; "
+                            },
+                            if exposes.is_empty() {
+                                String::new()
+                            } else {
+                                format!("exposes {}", exposes.join(", "))
+                            }
+                        );
+                    }
+                    // A config with no peers is the one a rendezvous
+                    // writes, so `ok: ... 0 peer(s)` reads like a config
+                    // that forgot something. Say what it will actually do
+                    // instead of leaving the operator to guess.
+                    if wg_config.peers.is_empty() {
+                        println!(
+                            "    no peers named: it will {}, {} measure its \
+                             mapping, and wait for `add` on {}",
+                            if userspace {
+                                "run a stack in this process".to_string()
+                            } else {
+                                format!("create {}", wg_config.interface)
+                            },
+                            match &wg_config.address {
+                                Some(cidr) => format!("give it {cidr},"),
+                                None => "which needs an address before it carries \
+                                         anything,"
+                                    .into(),
+                            },
+                            if wg_config.reply_queue.is_empty() {
+                                "a reply_queue it does not have"
+                            } else {
+                                &wg_config.reply_queue
+                            }
+                        );
+                    }
+                    // The config is one question and this machine is
+                    // another, so they get different words and the exit
+                    // code follows only the first. `check` exists so a
+                    // config can be written on a laptop and deployed where
+                    // the privilege is; a laptop with no tun node is not a
+                    // bad config, and failing over one would break the
+                    // workflow the verb is for. Saying nothing was the old
+                    // behaviour, and it let `ok:` be read as "this will
+                    // work here" twice in one evening (issue #21).
+                    // On stderr, beside the config's own warnings, for the
+                    // same reason they are: stdout is the verdict and
+                    // stderr is what qualifies it.
+                    //
+                    // Nothing to establish for a userspace stack: it
+                    // touches neither `/dev/net/tun` nor `CapEff`, so a
+                    // `here:` line about either would be an answer to a
+                    // question the config did not ask.
+                    let here = if userspace {
+                        Vec::new()
+                    } else {
+                        crate::wireguard::interface_here()
+                    };
+                    for finding in &here {
+                        eprintln!("here: {finding}");
+                    }
+                    if !here.is_empty() {
+                        eprintln!(
+                            "      `ok` is the config; `here` is this machine, and the \
+                             exit code follows the config."
+                        );
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("drt wg check: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+    }
 }

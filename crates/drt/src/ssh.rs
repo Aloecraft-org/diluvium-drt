@@ -14,6 +14,7 @@
 //!
 //! - Entry points: [`SshArgs`] (the flags, shared by the command and
 //!   `:ssh`); [`run`] (one session, blocking, its exit status);
+//!   [`Verb`] and [`verb`] (`drt ssh`, a row of `verbs::VERBS`);
 //!   [`from_line`] (`:ssh …` as the REPL typed it).
 //! - Configurable: [`DIAL_TIMEOUT`].
 //! - Fan-out: [`dial`], one arm per way the bytes travel: TCP to
@@ -418,6 +419,35 @@ impl tokio::io::AsyncWrite for Held {
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
         std::pin::Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+
+// depth: the `drt ssh` verb
+
+/// An interactive shell on another host, on this terminal.
+///
+/// `drt ssh [user@]host[:port]` over TCP, trusting OpenSSH's
+/// ~/.ssh/known_hosts (asking about a host it has not seen) and signing
+/// in with the agent, ~/.ssh's keys, then a password. `--via` reaches
+/// the host through a relay claim, a record or a signalling URL, as
+/// `drt p2p` does. `~.` at the start of a line disconnects. The REPL's `:ssh`
+/// takes the same arguments.
+#[derive(clap::Args)]
+pub struct Verb {
+    #[command(flatten)]
+    pub args: SshArgs,
+}
+
+/// Run `drt ssh`, exiting with the remote shell's status, or 255 when
+/// there was no session to have one. Reads nothing of the config.
+pub fn verb(verb: &Verb, _config: &drt_config::RootConfig) -> std::process::ExitCode {
+    use std::process::ExitCode;
+    match run(&verb.args) {
+        Ok(status) => ExitCode::from(status.map_or(0, |s| s.min(255) as u8)),
+        Err(e) => {
+            eprintln!("drt ssh: {e}");
+            ExitCode::from(255)
+        }
     }
 }
 

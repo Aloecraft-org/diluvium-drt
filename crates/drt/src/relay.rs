@@ -560,3 +560,176 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     }
     diff == 0
 }
+
+// depth: the `relay` block under `drt start`, bridged into the deployment
+
+/// The deployment's end of an in-process relay.
+///
+/// The relay is tokio; `drt start`'s drive loop is not (the http listener
+/// is thread-per-connection over blocking sockets, so there is no runtime
+/// here otherwise). So the relay runs on its own runtime on its own thread
+/// and speaks to the loop through channels: events flow one way, admit
+/// questions flow in and their answers back. Both ends are non-blocking,
+/// which is what lets a synchronous drive loop arbitrate for an async
+/// relay without either waiting on the other.
+pub struct RelayBridge {
+    events: tokio::sync::mpsc::UnboundedReceiver<RelayEvent>,
+    admits: tokio::sync::mpsc::UnboundedReceiver<Admit>,
+    pending: HashMap<u64, tokio::sync::oneshot::Sender<bool>>,
+    next_tok: u64,
+    queue: String,
+    reply_queue: String,
+    /// Kept alive for the process's life: dropping it stops the relay.
+    _runtime: std::thread::JoinHandle<()>,
+}
+
+impl RelayBridge {
+    /// Bind the relay and start serving it on its own runtime.
+    pub fn start(config: drt_config::RelayConfig) -> Result<RelayBridge, String> {
+        let (event_tx, events) = tokio::sync::mpsc::unbounded_channel();
+        let (admit_tx, admits) = tokio::sync::mpsc::unbounded_channel();
+        let arbitrating = !config.reply_queue.is_empty();
+        let control = Control {
+            events: event_tx,
+            // No reply queue named means the deployment opted out of being
+            // asked, and the static key stays the only gate.
+            admit: arbitrating.then_some(admit_tx),
+            admit_timeout: Duration::from_millis(config.admit_timeout_ms),
+        };
+        let queue = config.queue.clone();
+        let reply_queue = config.reply_queue.clone();
+        let relay = Relay::with_control(config, control);
+        let runtime = std::thread::spawn(move || {
+            let rt = match tokio::runtime::Runtime::new() {
+                Ok(rt) => rt,
+                Err(e) => {
+                    eprintln!("drt start: the relay needs a runtime: {e}");
+                    return;
+                }
+            };
+            if let Err(e) = rt.block_on(serve(relay)) {
+                eprintln!("drt start: relay stopped: {e}");
+            }
+        });
+        Ok(RelayBridge {
+            events,
+            admits,
+            pending: HashMap::new(),
+            next_tok: 0,
+            queue,
+            reply_queue,
+            _runtime: runtime,
+        })
+    }
+
+    /// Push whatever the relay has said onto the root's queue, and ask
+    /// whatever it needs asked. Non-blocking: anything not ready now is
+    /// picked up next pass.
+    fn deliver(&mut self, push: &mut dyn FnMut(&str, &[u8]) -> bool) {
+        while let Ok(event) = self.events.try_recv() {
+            let msg = encode(&event_value(&event));
+            // A full or undeclared queue is the deployment's own sizing to
+            // see. An event dropped here costs a panel an update; failing
+            // the relay over it would cost a session.
+            let _ = push(&self.queue, &msg);
+        }
+        while let Ok(admit) = self.admits.try_recv() {
+            self.next_tok += 1;
+            let tok = self.next_tok;
+            let msg = encode(&rmpv::Value::Map(vec![
+                ("event".into(), "admit".into()),
+                ("tok".into(), rmpv::Value::from(tok)),
+                ("label".into(), admit.label.as_str().into()),
+                ("leg".into(), admit.leg.into()),
+            ]));
+            if push(&self.queue, &msg) {
+                self.pending.insert(tok, admit.reply);
+            }
+            // On a failed push the sender drops, which the relay reads as a
+            // refusal — the safe direction when a deployment that asked to
+            // arbitrate cannot be reached.
+        }
+    }
+
+    /// Drain the deployment's answers and complete the questions they name.
+    fn answers(&mut self, pop: &mut dyn FnMut(&str) -> Option<Vec<u8>>) {
+        if self.reply_queue.is_empty() || self.pending.is_empty() {
+            return;
+        }
+        while let Some(raw) = pop(&self.reply_queue) {
+            let Ok(value) = rmpv::decode::read_value(&mut &raw[..]) else {
+                continue;
+            };
+            let tok = field(&value, "tok").and_then(|v| v.as_u64());
+            let ok = field(&value, "ok")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if let Some(reply) = tok.and_then(|t| self.pending.remove(&t)) {
+                let _ = reply.send(ok);
+            }
+        }
+    }
+}
+
+impl crate::services::Service for RelayBridge {
+    // Answers first: a question asked last pass is waiting, and a caller
+    // is holding a socket open for it.
+    fn collect(&mut self, pop: &mut dyn FnMut(&str) -> Option<Vec<u8>>) {
+        self.answers(pop);
+    }
+
+    fn report(&mut self, push: &mut dyn FnMut(&str, &[u8]) -> bool) {
+        self.deliver(push);
+    }
+}
+
+/// The `relay` block under `drt start`, if the config names one.
+pub fn service(
+    config: &drt_config::RootConfig,
+) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+    match &config.relay {
+        Some(cfg) => Ok(Some(Box::new(RelayBridge::start(cfg.clone())?))),
+        None => Ok(None),
+    }
+}
+
+fn field<'a>(map: &'a rmpv::Value, name: &str) -> Option<&'a rmpv::Value> {
+    map.as_map()?
+        .iter()
+        .find(|(k, _)| k.as_str() == Some(name))
+        .map(|(_, v)| v)
+}
+
+fn encode(value: &rmpv::Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    rmpv::encode::write_value(&mut out, value).expect("a relay event encodes");
+    out
+}
+
+/// One event as the guest sees it. Flat maps with an `event` tag, the same
+/// shape the http listener uses for a request — a program branches on a
+/// field, never on a message's position or length.
+fn event_value(event: &RelayEvent) -> rmpv::Value {
+    use RelayEvent;
+    match event {
+        RelayEvent::Parked { label } => rmpv::Value::Map(vec![
+            ("event".into(), "parked".into()),
+            ("label".into(), label.as_str().into()),
+        ]),
+        RelayEvent::Claimed { label, session } => rmpv::Value::Map(vec![
+            ("event".into(), "claimed".into()),
+            ("label".into(), label.as_str().into()),
+            ("session".into(), rmpv::Value::from(*session)),
+        ]),
+        RelayEvent::Closed {
+            label,
+            session,
+            bytes,
+        } => rmpv::Value::Map(vec![
+            ("event".into(), "closed".into()),
+            ("label".into(), label.as_str().into()),
+            ("session".into(), rmpv::Value::from(*session)),
+            ("bytes".into(), rmpv::Value::from(*bytes)),
+        ]),
+    }
+}

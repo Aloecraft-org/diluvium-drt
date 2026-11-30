@@ -81,8 +81,7 @@ cd examples && ./run-all.sh                       # all, skipping the networked 
 cd examples && ./run-all.sh --net                 # all
 ```
 
-Against a build rather than an installed `drt`, use `--features full -p drt`
-(`--all-features` adds `plugins`, which is a `custom` profile to the gate). A bare
+Against a build rather than an installed `drt`, use `--features full -p drt`. A bare
 `cargo build` is a **slim** binary — no `sql`, `ssh`, `rest`, `netcheck`,
 `tunnel` or `relay` — and seventeen of these need those, so they are skipped and
 named rather than run:

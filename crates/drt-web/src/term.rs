@@ -164,7 +164,7 @@ impl Term {
     }
 
     /// One command's connectors, made from the backings.
-    fn supplied(&self) -> cli::Supplied {
+    fn supplied(&self) -> drt::connectors::Supplied {
         make_supplied(&self.backings)
     }
 
@@ -376,6 +376,16 @@ impl Term {
                 say(Fd::Stdout, &String::from_utf8_lossy(&script));
                 Kind::Exited(0)
             }
+            // A verb from `drt::verbs::VERBS`. The `web` profile carries no
+            // row, so the parser never makes one here; a build that did
+            // would be saying a page can run it, and no page can.
+            Command::Verb(_) => {
+                say(
+                    Fd::Stderr,
+                    "drt: that verb needs a socket or a terminal of its own, and a page has neither\n",
+                );
+                Kind::Exited(1)
+            }
             Command::Ps(_) => {
                 say(
                     Fd::Stderr,
@@ -405,7 +415,7 @@ impl Term {
 
 /// Connectors for one command (or one `:run` program), made from the
 /// backings: each gets its own, as each `drt` invocation in a shell would.
-fn make_supplied(backings: &BTreeMap<String, Backing>) -> cli::Supplied {
+fn make_supplied(backings: &BTreeMap<String, Backing>) -> drt::connectors::Supplied {
     backings
         .iter()
         .map(|(family, make)| (family.clone(), make()))

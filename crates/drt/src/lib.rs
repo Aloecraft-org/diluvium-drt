@@ -10,6 +10,9 @@ pub mod bridge;
 /// The command surface, parsed and assembled once for every host.
 pub mod cli;
 pub mod config;
+/// The builtin connector families as one table, and the wiring of a root
+/// config against it: what every verb and every host gets its registry from.
+pub mod connectors;
 /// Start-time consent: print the ceiling, honour `-y` and
 /// `--accept-changes`, write the entry, refuse by name when there is nobody
 /// to ask. `drt_config::consent` is the format; this is the gate.
@@ -57,6 +60,8 @@ pub mod repl;
 pub mod roots;
 pub mod run;
 pub mod runtime;
+/// The config blocks `drt start` runs beside the program, as one table.
+pub mod services;
 pub mod start;
 /// Programs this binary carries, reached as `stdlib:<name>`. They run with no
 /// root, no cache and no dollup, which is the whole reason they exist.
@@ -93,6 +98,9 @@ pub mod turn;
 #[cfg(feature = "wireguard")]
 pub mod userspace;
 // The WebRTC host inside `drt start` (doc/BrowserAccess.md).
+/// The verbs a profile may leave out as one table, and the clap glue that
+/// makes each row an ordinary subcommand.
+pub mod verbs;
 #[cfg(feature = "webrtc")]
 pub mod webrtc;
 #[cfg(feature = "wireguard")]

@@ -1,0 +1,15 @@
+added:
+  - |
+    A plugin can say things unprompted. A manifest that declares
+    `"pushes": true` may put a message on one of its node's queues, which
+    wakes a program waiting there, and may say that what the node exists
+    to serve has ended, which ends the node and tells its parent why. Both
+    are what a builtin such as `socket` already does for a node, so a
+    family that holds a connection can now be a plugin. A push is
+    addressed to the node the plugin's process belongs to, so only a
+    `node`-scoped plugin may push, and a deployment (`drt start`) delivers
+    it; `drt run` has one program and delivers no connector's pushes. The
+    host says in its hello whether it listens, and a push from a plugin
+    that did not declare it ends that plugin's session by name.
+    `drt_plugin::plugin::Pusher` is the plugin's side, usable from any
+    thread.

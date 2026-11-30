@@ -2,7 +2,7 @@
 //!
 //! ## surface block
 //!
-//! - Entry point: [`password`], which `cli::wire_connectors` calls for each
+//! - Entry point: [`password`], which `connectors::BUILTINS` calls for each
 //!   registry it wires `xmpp` into.
 //! - Configurable values: none here; the scope is `connectors.xmpp`.
 //! - Fan-out: none.

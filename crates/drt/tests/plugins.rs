@@ -40,7 +40,7 @@ fn manifest_file(dir: &tempfile::TempDir, name: &str, body: &str) -> String {
 }
 
 fn wire(config: &RootConfig) -> Result<(), String> {
-    drt::cli::wire_connectors(config).map(|_| ())
+    drt::connectors::wire_connectors(config).map(|_| ())
 }
 
 /// The ordinary case: a manifest this host can serve is wired, and
@@ -55,6 +55,44 @@ fn a_plugin_is_wired_from_its_manifest() {
         &format!(r#"{{"family":"greet","transport":"spawn","scope":"root","exec":"{exec}"}}"#),
     );
     wire(&config_with("greet", &file)).expect("a wired plugin");
+}
+
+/// Whether a deployment may write a scope is the manifest's to say. A
+/// plugin that takes none is refused one at load, by family, rather than
+/// having it dropped; one that takes its own is wired with whatever shape
+/// the deployment wrote, which the plugin checks when it starts.
+#[test]
+fn a_scope_is_wired_only_for_a_plugin_that_takes_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let exec = env!("CARGO_BIN_EXE_drt");
+    let scope = drt_caps::Scope(rmpv::Value::Map(vec![(
+        "interfaces".into(),
+        rmpv::Value::Array(vec!["can0".into()]),
+    )]));
+
+    let plain = manifest_file(
+        &dir,
+        "plain.plugin.json",
+        &format!(r#"{{"family":"plain","transport":"spawn","exec":"{exec}"}}"#),
+    );
+    let mut config = config_with("plain", &plain);
+    config.plugins.get_mut("plain").unwrap().scope = Some(scope.clone());
+    let refusal = wire(&config).expect_err("a scope nobody takes");
+    assert!(
+        refusal.contains("host:plain") && refusal.contains("takes no scope"),
+        "{refusal}"
+    );
+
+    let scoped = manifest_file(
+        &dir,
+        "scoped.plugin.json",
+        &format!(
+            r#"{{"family":"scoped","transport":"spawn","exec":"{exec}","wiring":{{"takes":"own"}}}}"#
+        ),
+    );
+    let mut config = config_with("scoped", &scoped);
+    config.plugins.get_mut("scoped").unwrap().scope = Some(scope);
+    wire(&config).expect("a scope for a plugin that takes one");
 }
 
 /// A plugin may not take a builtin's family. A guest calling `fs/read`
@@ -181,7 +219,8 @@ fn the_capability_menu_names_the_plugin_behind_a_family() {
         "greeter.plugin.json",
         &format!(r#"{{"family":"greet","transport":"spawn","scope":"root","exec":"{exec}"}}"#),
     );
-    let registry = drt::cli::wire_connectors(&config_with("greet", &file)).expect("a wired plugin");
+    let registry =
+        drt::connectors::wire_connectors(&config_with("greet", &file)).expect("a wired plugin");
     let dispatcher = drt_connector::Dispatcher::new(registry);
 
     let raw = drt_hostcall::to_bytes(&drt_hostcall::Request {

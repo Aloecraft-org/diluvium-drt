@@ -49,7 +49,8 @@
 //! ## surface block
 //!
 //! - Entry points: [`serve`] (`drt turn`), [`bind`], [`TurnBridge::start`]
-//!   and [`TurnBridge::report`] (`drt start`).
+//!   and [`TurnBridge::report`] (`drt start`); [`service`], the block as a
+//!   row of `services::SERVICES`.
 //! - Configurable: [`KEY_MIN`], the shortest secret accepted; everything
 //!   else is the `turn` block's (`drt_config::TurnConfig`).
 //! - Fan-out: none. One server, one credential scheme, two messages.
@@ -340,4 +341,31 @@ fn snapshot_value(addr: &SocketAddr, relay_address: &IpAddr, s: &TurnSnapshot) -
             rmpv::Value::from(s.last_activity_ms),
         ),
     ])
+}
+
+// depth: the `turn` block under `drt start`
+
+impl crate::services::Service for TurnBridge {
+    // Closes first and always, then the snapshot on its timer; a dropped
+    // snapshot is the next one's running totals, a dropped close is a bill
+    // that never arrives.
+    fn report(&mut self, push: &mut dyn FnMut(&str, &[u8]) -> bool) {
+        TurnBridge::report(self, push);
+    }
+}
+
+/// The `turn` block under `drt start`, if the config names one.
+pub fn service(
+    config: &drt_config::RootConfig,
+) -> Result<Option<Box<dyn crate::services::Service>>, String> {
+    let Some(cfg) = &config.turn else {
+        return Ok(None);
+    };
+    let bridge = TurnBridge::start(cfg)?;
+    eprintln!(
+        "drt turn: listening on {}, relaying via {}",
+        bridge.addr(),
+        bridge.relay_address()
+    );
+    Ok(Some(Box::new(bridge)))
 }

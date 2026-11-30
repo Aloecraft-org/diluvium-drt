@@ -11,7 +11,8 @@
 //!
 //! ## surface block
 //!
-//! - Entry points: [`Args`], the command line; [`resolve`], the file's
+//! - Entry points: [`Args`], the command line; [`Verb`] and [`verb`],
+//!   `drt p2p` as a row of `verbs::VERBS`; [`resolve`], the file's
 //!   `default` and `commands.p2p` blocks and the flags merged into one
 //!   [`Role`]; [`run`], that role
 //!   carried out, returning the exit status (a call's command's, else 0);
@@ -1052,6 +1053,34 @@ pub fn from_tunnel(
         words.extend(["--extra-root".to_string(), root.display().to_string()]);
     }
     Some((words.join(" "), args))
+}
+
+// depth: the `drt p2p` verb
+
+/// Peer-to-peer sessions (doc/doc_old/P2P.md): call a peer, park at a
+/// signalling server, listen on a UDP port, or be the signalling
+/// server. With no --relay and no --fallback, no machine other than
+/// the two ends carries a byte of the session; when no such path
+/// exists, this fails and says so. Every flag is also a key of the
+/// `commands.p2p` block in --config. A command after -- runs once a
+/// call's -p ports are bound, and the call ends when it exits, with
+/// its status.
+#[derive(clap::Args)]
+pub struct Verb {
+    #[command(flatten)]
+    pub args: Args,
+}
+
+/// Run `drt p2p`: the flags over the config's `commands.p2p` block.
+pub fn verb(verb: &Verb, config: &RootConfig) -> std::process::ExitCode {
+    use std::process::ExitCode;
+    match run(&verb.args, config) {
+        Ok(status) => ExitCode::from(status),
+        Err(e) => {
+            eprintln!("drt p2p: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 #[cfg(test)]

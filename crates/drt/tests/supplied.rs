@@ -1,41 +1,21 @@
-//! Backings a host hands in (`cli::Supplied`): how a page's JavaScript
-//! connectors reach the same wiring every builtin goes through.
+//! Backings a host hands in (`connectors::Supplied`): how a page's
+//! JavaScript connectors reach the same wiring every builtin goes through.
 //!
 //! # Surface
 //!
 //! Entry points: the tests. Each builds a `RootConfig` and a `Supplied`
 //! map and hands both to `wire_connectors_with` or `assemble_with`.
 //!
-//! Configurable values: `BUILTINS`, every family a build may carry.
+//! Configurable values: none. The builtin families are read from
+//! `drt::connectors::BUILTINS`, the table the wiring itself reads.
 //!
 //! Fan-out: none.
 
 use std::sync::Arc;
 
-use drt::cli::{wire_connectors, wire_connectors_with, Supplied};
+use drt::connectors::{wire_connectors, wire_connectors_with, Supplied, BUILTINS};
 use drt_config::RootConfig;
 use drt_connector::mock::MockConnector;
-
-/// Every builtin family, whether or not this build carries it, that a
-/// backing may not shadow. The list `wire_connectors_with`'s match answers
-/// to, less `net`, whose transport is the host's (the last test).
-const BUILTINS: &[&str] = &[
-    "time",
-    "fs",
-    "sql",
-    "crypto",
-    "aloecrypt",
-    "data",
-    "ssh",
-    "rest",
-    "ssmtp",
-    "ldap",
-    "xmpp",
-    "exec",
-    "socket",
-    "ws",
-    "kv",
-];
 
 fn naming(families: &[&str]) -> RootConfig {
     let mut config = RootConfig::default();
@@ -115,12 +95,15 @@ fn a_named_family_nobody_answers_says_what_was_handed_in() {
 }
 
 /// A backing may not shadow a builtin this build carries, and may stand in
-/// for one it does not: `sql` in the web profile is sql.js (#81). Which
-/// families this build carries is read off the wiring itself, so the
-/// refusal and the match cannot drift apart.
+/// for one it does not: `sql` in the web profile is sql.js (#81). Whether
+/// a family is carried is asked of the wiring, not of the table, so a row
+/// that claimed to be carried and was not wired would fail here. `net` is
+/// the one row left out: its transport is the host's (the last test).
 #[test]
 fn a_supplied_backing_may_not_shadow_a_builtin() {
-    for family in BUILTINS {
+    let mut checked = 0;
+    for family in BUILTINS.iter().filter(|b| !b.yields).map(|b| b.family) {
+        checked += 1;
         let carried = match wire_connectors(&naming(&[family])) {
             Ok(_) => true,
             Err(e) => !e.contains("which this build does not carry"),
@@ -139,6 +122,7 @@ fn a_supplied_backing_may_not_shadow_a_builtin() {
             (false, Err(e)) => panic!("'{family}' is not carried and was refused: {e}"),
         }
     }
+    assert_eq!(checked, 15, "the table lost or gained a family");
 }
 
 /// `net`'s transport is the host's: a backing handed in for it is wired
