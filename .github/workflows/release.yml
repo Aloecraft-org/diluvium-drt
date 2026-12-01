@@ -343,6 +343,27 @@ jobs:
           else
             ! ./drt_${{ matrix.name }} buildinfo | grep -q '^tag:'
           fi
+      # The plugins (doc/doc_old/Plugins.md), from this commit and for
+      # this target, so a release carries each one beside the drt that
+      # starts it and nobody has to build one to match. Every crate under
+      # plugins/ ships: the directory is the plugin's name and its package
+      # and binary are `drt-plugin-<name>`. The asset is named as
+      # doc/ALIGNMENT.md §4 names a second binary, `plugin_<name>` the
+      # component, and `drt_*` below already takes it.
+      - name: Build the plugins
+        run: |
+          set -eu
+          for dir in plugins/*/; do
+            plugin=$(basename "$dir")
+            cargo build --profile release-small -p "drt-plugin-$plugin" --target ${{ matrix.target }}
+            cp "target/${{ matrix.target }}/release-small/drt-plugin-$plugin" "drt_plugin_${plugin}_${{ matrix.name }}"
+          done
+      # Run, not only built, and under the `full` built a step ago, which
+      # is the drt a release's user starts them from: each prints its
+      # manifest, and each whose family `full` does not carry answers a
+      # call from a program. The script says which, and why.
+      - name: Smoke the plugins
+        run: script/plugin-smoke.sh ./drt_${{ matrix.name }} drt_plugin_*_${{ matrix.name }}
       - uses: actions/upload-artifact@v4
         with:
           name: drt-${{ matrix.name }}
@@ -723,12 +744,24 @@ jobs:
           cp target/x86_64-pc-windows-gnu/release-small/drt.exe drt_windows_x86_64_slim.exe
           file drt_windows_x86_64.exe | grep -q 'PE32+ executable'
           file drt_windows_x86_64_slim.exe | grep -q 'PE32+ executable'
+      # The plugins, as the native legs build them (see `build`), and like
+      # the two binaries above run for the first time in `smoke-windows`.
+      - name: Build the plugins
+        run: |
+          set -eu
+          for dir in plugins/*/; do
+            plugin=$(basename "$dir")
+            cargo build --profile release-small -p "drt-plugin-$plugin" --target x86_64-pc-windows-gnu
+            cp "target/x86_64-pc-windows-gnu/release-small/drt-plugin-$plugin.exe" "drt_plugin_${plugin}_windows_x86_64.exe"
+            file "drt_plugin_${plugin}_windows_x86_64.exe" | grep -q 'PE32+ executable'
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: drt-windows_x86_64
           path: |
             drt_windows_x86_64.exe
             drt_windows_x86_64_slim.exe
+            drt_plugin_*_windows_x86_64.exe
           if-no-files-found: error
           retention-days: 30
 
@@ -799,6 +832,10 @@ jobs:
           [ "$(printf '%s\n' "$keys" | wc -l)" -eq 2 ]
           derived=$(printf '%s\n' "$keys" | head -1 | ./drt_windows_x86_64.exe wg pubkey)
           [ "$derived" = "$(printf '%s\n' "$keys" | sed -n 2p)" ]
+      # The plugins, started by the `full` binary on the platform they were
+      # cross-built for: the same script the native legs run.
+      - name: Smoke the plugins
+        run: script/plugin-smoke.sh ./drt_windows_x86_64.exe drt_plugin_*_windows_x86_64.exe
       - name: What the Windows binary carries, read off the artifact
         # publish runs on Linux and cannot ask a PE32+ binary anything; the
         # answer it gave here, on Windows, travels as a file the way the
@@ -901,7 +938,7 @@ jobs:
               else
                 legs="the Linux builds (x86_64 and arm64)"
               fi
-              echo "Commit \`$SHA\` on \`$BRANCH\`: the suite, $legs, the web build (\`drt_web.tar.gz\`), the browser access client (\`drt_browser_access.js\`), the SSH page (\`ssh.html\`) \`drt.js\` with \`drt.min.js\`, and \`get-drt.js\`, which loads it into a page. Not a release: \`BUILDINFO.txt\` says what is inside, the ten newest dev builds are kept, and the newest changelog entry below describes the tree this is cut from, not this build."
+              echo "Commit \`$SHA\` on \`$BRANCH\`: the suite, $legs, the plugins for each (\`drt_plugin_<name>_<target>\`), the web build (\`drt_web.tar.gz\`), the browser access client (\`drt_browser_access.js\`), the SSH page (\`ssh.html\`) \`drt.js\` with \`drt.min.js\`, and \`get-drt.js\`, which loads it into a page. Not a release: \`BUILDINFO.txt\` says what is inside, the ten newest dev builds are kept, and the newest changelog entry below describes the tree this is cut from, not this build."
               echo
               echo "## $since ($n commit(s))"
               echo
