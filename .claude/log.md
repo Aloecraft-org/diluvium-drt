@@ -527,11 +527,15 @@ cannot help with any of these: it only catches pull requests that merge
 cleanly and break each other.
 
 Done (branch claude/project-thread-ahs7up-sync):
-- script/sync-dev-prs.sh and .github/workflows/sync-dev-prs.yml: on each
-  push to dev, every open pull request into dev that conflicts only in
-  Cargo.lock (rebuilt by cargo from dev's lock) or .claude/log.md (both
-  sides kept) gets dev merged in, pushed, and its CI dispatched. A code
-  conflict is named in the job summary and left for its thread.
-- Checked with --try on replayed pairs: #138 then #141 (Cargo.lock only)
-  merges and `cargo metadata --locked` passes; #139 then #141 is refused,
-  naming Cargo.toml.
+- The owner pointed at aloelite #66, the same idea: on each push to dev,
+  update every open pull request into dev and dispatch its CI, or label
+  it `conflicts-with-dev`. Taken as is (script/sync_prs.py, its tests in
+  script/test_sync_prs.py, .github/workflows/sync-prs.yml), with
+  CI_WORKFLOW ci.yml and one addition: before labelling a conflict,
+  script/merge-dev-mechanical.sh merges dev in when the only conflicts
+  are Cargo.lock (dev's copy, then cargo adds the branch's needs) or
+  .claude/log.md (both sides kept), pushes, and CI is dispatched.
+- Checked: pytest script/test_sync_prs.py, 10 passed. The resolver on
+  replayed pairs: #141 over #138 (Cargo.lock only) merges and
+  `cargo metadata --locked` passes; #141 over #139 exits 3 naming
+  Cargo.toml.

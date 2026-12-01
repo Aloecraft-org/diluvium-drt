@@ -1,0 +1,49 @@
+name: Keep pull requests into dev current
+
+# Each time `dev` moves, every open pull request into it is merged up to
+# `dev` and its CI dispatched. A conflict only in Cargo.lock or
+# .claude/log.md is resolved and pushed the same way; any other conflict
+# labels the pull request `conflicts-with-dev`. script/sync_prs.py has the
+# rules, script/merge-dev-mechanical.sh the mechanical files. This writes
+# to pull request branches only; it never merges a pull request.
+#
+# Taken from Aloecraft-org/aloelite#66, with the mechanical merge added.
+
+on:
+  push:
+    branches: [ dev ]
+  workflow_dispatch:
+
+# A newer move of `dev` supersedes a pass still running for an older one.
+concurrency:
+  group: sync-prs
+  cancel-in-progress: true
+
+permissions:
+  contents: write        # update-branch, and pushing a mechanical merge
+  pull-requests: write
+  issues: write          # the label and the comment
+  actions: write         # dispatching CI on an updated branch
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: dev
+        fetch-depth: 0
+    # cargo rebuilds Cargo.lock in a mechanical merge.
+    - uses: dtolnay/rust-toolchain@stable
+    - name: Update, resolve or flag each open pull request into dev
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        BASE: dev
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        # The resolver checks out pull request branches, so both scripts
+        # run from copies.
+        cp script/sync_prs.py script/merge-dev-mechanical.sh "$RUNNER_TEMP/"
+        RESOLVER="$RUNNER_TEMP/merge-dev-mechanical.sh" python3 "$RUNNER_TEMP/sync_prs.py"
