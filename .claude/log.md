@@ -539,3 +539,9 @@ Done (branch claude/project-thread-ahs7up-sync):
   replayed pairs: #141 over #138 (Cargo.lock only) merges and
   `cargo metadata --locked` passes; #141 over #139 exits 3 naming
   Cargo.toml.
+- Then aloelite #81: a push made with the workflow token starts
+  pull_request runs that wait for approval, so sync-prs now only flags
+  conflicts and pushes nothing. Taken as is. merge-dev-mechanical.sh
+  stays as the one command a thread runs on its own labelled pull
+  request when only Cargo.lock or .claude/log.md conflict; the label's
+  comment names it. pytest script/test_sync_prs.py, 6 passed.

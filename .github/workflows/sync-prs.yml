@@ -1,13 +1,11 @@
-name: Keep pull requests into dev current
+name: Flag pull requests that conflict with dev
 
-# Each time `dev` moves, every open pull request into it is merged up to
-# `dev` and its CI dispatched. A conflict only in Cargo.lock or
-# .claude/log.md is resolved and pushed the same way; any other conflict
-# labels the pull request `conflicts-with-dev`. script/sync_prs.py has the
-# rules, script/merge-dev-mechanical.sh the mechanical files. This writes
-# to pull request branches only; it never merges a pull request.
+# Each time `dev` moves, every open pull request into it that no longer
+# merges is labelled `conflicts-with-dev` and told once in a comment.
+# script/sync_prs.py has the rules. It pushes nothing and merges nothing.
 #
-# Taken from Aloecraft-org/aloelite#66, with the mechanical merge added.
+# From Aloecraft-org/aloelite#66 as fixed by #81: an update pushed with the
+# workflow token starts pull_request runs that wait for approval.
 
 on:
   push:
@@ -20,30 +18,20 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write        # update-branch, and pushing a mechanical merge
-  pull-requests: write
+  contents: read
+  pull-requests: read
   issues: write          # the label and the comment
-  actions: write         # dispatching CI on an updated branch
 
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
     - uses: actions/checkout@v4
       with:
         ref: dev
-        fetch-depth: 0
-    # cargo rebuilds Cargo.lock in a mechanical merge.
-    - uses: dtolnay/rust-toolchain@stable
-    - name: Update, resolve or flag each open pull request into dev
+    - name: Flag each open pull request into dev that conflicts
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         BASE: dev
-      run: |
-        git config user.name "github-actions[bot]"
-        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-        # The resolver checks out pull request branches, so both scripts
-        # run from copies.
-        cp script/sync_prs.py script/merge-dev-mechanical.sh "$RUNNER_TEMP/"
-        RESOLVER="$RUNNER_TEMP/merge-dev-mechanical.sh" python3 "$RUNNER_TEMP/sync_prs.py"
+      run: python3 script/sync_prs.py

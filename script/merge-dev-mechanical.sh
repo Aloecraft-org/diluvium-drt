@@ -3,9 +3,11 @@
 # into BRANCH when the only conflicts are in files a machine can resolve,
 # and push the result to origin/BRANCH.
 #
-# Entry point: script/sync_prs.py calls it for a pull request GitHub says
-#   conflicts with dev, before labelling it. A person can run it too.
-#   With NO_PUSH=1 it leaves the merge committed in the checkout instead.
+# Entry point: run by the thread that owns a pull request the sync-prs
+#   workflow labelled `conflicts-with-dev`, as that thread, so the push
+#   starts CI as any push of its own does. The workflow itself pushes
+#   nothing (aloelite #81). With NO_PUSH=1 the merge is left committed in
+#   the checkout instead.
 #
 # Configurable:
 #   REGENERATE  rebuilt from the merged manifests: dev's copy, then cargo
