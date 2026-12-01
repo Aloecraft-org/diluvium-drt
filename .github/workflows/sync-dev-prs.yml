@@ -1,0 +1,50 @@
+# sync-dev-prs: when dev moves, keep every open pull request into it
+# mergeable, so approving one pull request does not send the others back
+# for a conflict fix (.claude/rules/integration.md).
+#
+# Entry point: a push to dev (a merge from the queue, or main merged back),
+# or a dispatch.
+# Configurable: which files are resolved mechanically, in
+#   script/sync-dev-prs.sh (REGENERATE, UNION).
+# Fan-out: the script's header. A pull request that conflicts on code is
+#   named in the job summary and left alone.
+#
+# Not CI: this runs no tests and gates nothing, so the push trigger on dev
+# is not a second run of anything. CI for a pull request it updates is
+# dispatched by the script, because a push made with GITHUB_TOKEN starts no
+# pull_request run.
+name: sync-dev-prs
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+# One sync at a time; a newer dev supersedes an older one.
+concurrency:
+  group: sync-dev-prs
+  cancel-in-progress: true
+
+permissions:
+  contents: write       # push dev merged into a pull request's branch
+  pull-requests: read   # list the open pull requests into dev
+  actions: write        # dispatch ci.yml on a branch it pushed
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # cargo regenerates Cargo.lock from the merged manifests.
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Merge dev into each open pull request where only mechanical files conflict
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # The script checks out other branches, so it runs from a copy.
+          cp script/sync-dev-prs.sh "$RUNNER_TEMP/sync-dev-prs.sh"
+          bash "$RUNNER_TEMP/sync-dev-prs.sh"

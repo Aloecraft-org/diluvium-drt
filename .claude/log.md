@@ -514,3 +514,24 @@ Done:
   `DRT_TEST_PLUGIN_DRT` names a drt and passed locally on a `full` build.
 - Not built: plugin binaries as release assets, and a CI job that sets
   `DRT_TEST_PLUGIN_DRT` (both `.github`, the plugins thread's proposal).
+
+## 2026-12-01 run: open pull requests into dev stay mergeable
+
+Plan: the owner wants to approve one pull request into dev without
+sending the others back for a conflict fix. Replaying every pair of pull
+requests merged since dev began (#124 to #147) as if they had been open
+together: the conflicts were Cargo.toml members (#150 makes them globs),
+Cargo.lock, .claude/log.md, examples/README.md, and code two refactor
+pull requests both rewrote (netcheck, tunnel, cli). The merge queue
+cannot help with any of these: it only catches pull requests that merge
+cleanly and break each other.
+
+Done (branch claude/project-thread-ahs7up-sync):
+- script/sync-dev-prs.sh and .github/workflows/sync-dev-prs.yml: on each
+  push to dev, every open pull request into dev that conflicts only in
+  Cargo.lock (rebuilt by cargo from dev's lock) or .claude/log.md (both
+  sides kept) gets dev merged in, pushed, and its CI dispatched. A code
+  conflict is named in the job summary and left for its thread.
+- Checked with --try on replayed pairs: #138 then #141 (Cargo.lock only)
+  merges and `cargo metadata --locked` passes; #139 then #141 is refused,
+  naming Cargo.toml.
