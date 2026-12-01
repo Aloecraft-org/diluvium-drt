@@ -113,6 +113,9 @@ one, which is how `plugins/xmpp` (`drt-plugin-xmpp`) serves `xmpp` to a
 `drt` built without that connector. A family no build carries, such as
 `aloelite` (`plugins/aloelite`, `drt-plugin-aloelite`: aloelite's Mount
 API on one volume file), is accepted by any build with `plugins`.
+A release carries each plugin under `plugins/` for every platform it
+carries `drt` for, as `drt_plugin_<name>_<platform>`
+(`doc/doc_old/Release.md`).
 
 The distinction shows in three places and nowhere in behaviour:
 

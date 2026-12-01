@@ -645,8 +645,13 @@ drt_darwin_x86_64              drt_darwin_x86_64_slim
 drt_windows_x86_64.exe         # windows: full minus exec
 drt_windows_x86_64_slim.exe    # doc/Platforms.md says why there is no full
 drt_wasi.wasm                  drt_web.tar.gz
+drt_plugin_<name>_<platform>   # each crate under plugins/, .exe on Windows
 BUILDINFO.txt                  SHA256SUMS.txt
 ```
+
+A plugin asset is built from the release's commit for the same platforms
+as `drt`, and each leg runs it under that leg's `full` before it is
+uploaded (`script/plugin-smoke.sh`).
 
 Releases before v0.6.0-rc.2 spelled these `drt_linux_static_x86_64`,
 `drt_slim_<platform>` and `drt_wasip2.wasm`. A consumer that fetches by

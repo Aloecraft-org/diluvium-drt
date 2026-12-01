@@ -31,7 +31,8 @@
 //!    line on the channel desynchronises framing forever — and keeping the
 //!    frames on their own descriptor is what makes logging harmless.
 
-use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::io::{AsRawFd, OwnedFd, RawFd};
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -176,28 +177,18 @@ impl Drop for ProcessChannel {
     }
 }
 
-// depth: the three libc calls this file needs and the errno spelling.
+// depth: the socket pair, the one fcntl and the errno spelling.
 
 fn socketpair() -> Result<(OwnedFd, OwnedFd), ChannelError> {
-    let mut fds = [0 as RawFd; 2];
-    // SOCK_CLOEXEC on both: the child's end reaches fd 3 through `dup2`,
+    // Close-on-exec on both: the child's end reaches fd 3 through `dup2`,
     // whose result is deliberately not close-on-exec, and nothing else
-    // should survive the exec at all.
-    let rc = unsafe {
-        libc::socketpair(
-            libc::AF_UNIX,
-            libc::SOCK_STREAM | libc::SOCK_CLOEXEC,
-            0,
-            fds.as_mut_ptr(),
-        )
-    };
-    if rc == -1 {
-        return Err(ChannelError::Broken(format!(
-            "no socketpair for the plugin channel: {}",
-            last_error()
-        )));
-    }
-    unsafe { Ok((OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1]))) }
+    // should survive the exec at all. std's pair rather than
+    // `libc::socketpair` with `SOCK_CLOEXEC`, because that flag is Linux's:
+    // macOS has no such constant, and std sets the bit there by the call
+    // macOS does have.
+    let (host, child) = UnixStream::pair()
+        .map_err(|e| ChannelError::Broken(format!("no socketpair for the plugin channel: {e}")))?;
+    Ok((host.into(), child.into()))
 }
 
 fn set_nonblocking(fd: RawFd) -> Result<(), ChannelError> {

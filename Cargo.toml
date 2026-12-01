@@ -2,40 +2,14 @@
 # profiles of it, and the embedding library is the degenerate profile.
 [workspace]
 resolver = "2"
+# Every crate is a member by where it lives, not by a line here: a list
+# with one line per crate is a list every pull request that adds a crate
+# appends to, and two that do conflict on its last line whichever merges
+# first. Only a crate outside these three directories is named.
 members = [
-    "crates/drt-config",
-    "crates/drt-caps",
-    "crates/drt-hostcall",
-    "crates/drt-platform",
-    "crates/drt-connector",
-    "crates/drt-plugin",
-    "crates/drt-swarm",
-    "crates/drt-net",
-    "crates/drt-p2p",
-    "crates/drt",
-    "connectors/time",
-    "connectors/ssh",
-    "connectors/fs",
-    "connectors/sql",
-    "connectors/crypto",
-    "connectors/aloecrypt",
-    "connectors/ssmtp",
-    "connectors/ldap",
-    "connectors/xmpp",
-    "connectors/exec",
-    "connectors/socket",
-    "connectors/ws",
-    "connectors/kv",
-    "connectors/data",
-    "connectors/net",
-    "crates/drt-bench",
-    "crates/drt-web",
-    "crates/drt-rtc",
-    "crates/drt-ssh-web",
-    "crates/drt-sshd",
-    "plugins/webauthn",
-    "plugins/xmpp",
-    "plugins/aloelite",
+    "crates/*",
+    "connectors/*",
+    "plugins/*",
     # A plugin written as an example, built and checked with the rest.
     "examples/42-a-plugin",
 ]

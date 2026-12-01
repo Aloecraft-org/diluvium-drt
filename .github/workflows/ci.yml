@@ -765,6 +765,56 @@ jobs:
             *) echo "/bin/bash is not 3.x; this job tests nothing it claims to" >&2; exit 1 ;;
           esac
           /bin/bash script/completions-check.sh "$GITHUB_WORKSPACE/target/debug/drt"
+      # `full` and the plugins, compiled here. Every other job that builds
+      # them is Linux or Windows, and release.yml builds the darwin `full`
+      # only when a release or a rehearsal of one runs, so code that is
+      # unix but not macOS (a Linux-only socket flag in the plugin channel
+      # was the one that got through) passed every pull request and failed
+      # the darwin legs. A check and not a build: what is being asked is
+      # whether it compiles, and the release legs run what they build.
+      - name: full and the plugins compile on macOS
+        run: |
+          set -eu
+          cargo check -p drt --no-default-features --features full
+          cargo check $(for dir in plugins/*/; do printf -- '-p drt-plugin-%s ' "$(basename "$dir")"; done)
+
+  plugins:
+    # The plugins under plugins/, run under a real drt. Each plugin's crate
+    # has a test that runs a program under the drt `DRT_TEST_PLUGIN_DRT`
+    # names and reports itself skipped without it, which is how the `test`
+    # job runs them: nothing there builds a drt for them to name.
+    #
+    # `slim,plugins` is that drt. It has the plugin channel, which `slim`
+    # alone does not, and no `xmpp` family, which `full` has: a build that
+    # carries a family refuses a plugin of that name
+    # (`check_plugin_names`, crates/drt/src/connectors.rs), so this is the
+    # one build every plugin here can be started by.
+    #
+    # Then script/plugin-smoke.sh, the check release.yml makes on the
+    # plugin binaries it is about to publish, so that script is run on
+    # every pull request and not for the first time at a release. A
+    # plugin added under plugins/ is picked up by both steps, and fails
+    # the second until the script has a line for its family.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build drt with the plugin channel and without xmpp
+        run: cargo build -p drt --no-default-features --features slim,plugins
+      - name: The plugins' tests, under that drt
+        env:
+          DRT_TEST_PLUGIN_DRT: ${{ github.workspace }}/target/debug/drt
+        run: |
+          set -eu
+          packages=$(for dir in plugins/*/; do printf -- '-p drt-plugin-%s ' "$(basename "$dir")"; done)
+          cargo test $packages
+      - name: The release's smoke, on the binaries those tests built
+        run: |
+          set -eu
+          built=$(for dir in plugins/*/; do printf 'target/debug/drt-plugin-%s ' "$(basename "$dir")"; done)
+          script/plugin-smoke.sh target/debug/drt $built
 
   fidelity:
     # The benchmark's *deterministic* fields, checked against the committed

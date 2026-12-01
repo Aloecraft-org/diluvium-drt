@@ -13,9 +13,7 @@ added:
     its own, so any `drt` with `plugins` (`full` among them) takes it;
     `drt-plugin-aloelite --manifest > aloelite.plugin.json` writes its
     manifest. It is the Mount API beside `fs/*`, not a replacement: `fs/*`
-    on a volume stays the fs connector's `volume_file` scope. Native only,
-    built from source (`cargo build -p drt-plugin-aloelite`), not a release
-    asset yet.
+    on a volume stays the fs connector's `volume_file` scope. Native only.
 changed:
   - |
     aloelite moves from b4ea3be to 73f0615 (aloelite main, still 0.5.0),
