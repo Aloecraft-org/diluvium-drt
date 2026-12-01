@@ -1991,6 +1991,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "drt-plugin-greet"
+version = "0.8.1"
+dependencies = [
+ "drt-plugin",
+ "rmpv",
+ "serde",
+]
+
+[[package]]
 name = "drt-plugin-webauthn"
 version = "0.8.1"
 dependencies = [

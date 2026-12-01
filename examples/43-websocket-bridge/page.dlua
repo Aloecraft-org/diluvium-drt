@@ -1,0 +1,18 @@
+-- What a page does, from a program: open a WebSocket to the bridge and
+-- speak the target's own protocol through it. One message out is bytes to
+-- the target, and bytes back arrive as messages.
+-- example: omits error handling, because every call here is granted
+local ws = host.call("ws/connect", {url = "ws://127.0.0.1:18545/"})
+print("upgrade  " .. ws.status)
+
+host.call("ws/send", {handle = ws.handle, data = "GET /hello HTTP/1.0\r\n\r\n"})
+
+local bytes = {}
+repeat
+  local got = host.call("ws/recv", {handle = ws.handle})
+  for _, message in ipairs(got.messages) do bytes[#bytes + 1] = message end
+until got.closed   -- the target hung up, so the bridge closed the socket
+
+local response = table.concat(bytes)
+print("status   " .. response:match("^[^\r]+"))
+print("body     " .. response:match("\r\n\r\n(.-)\n$"))

@@ -1,0 +1,6 @@
+  greet/hello ada        ok      hei, ada
+  greet/hello, no name   error   args: hello wants {name = "..."}
+  greet/shout            error   call: greet answers hello, not 'greet/shout'
+  greet/admin            denied  'greet/admin' is outside this instance's grants
+  greet                  plugin  owner=greet
+  capabilities           builtin owner=nil

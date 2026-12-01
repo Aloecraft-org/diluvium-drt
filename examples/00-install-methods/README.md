@@ -15,7 +15,7 @@ drt buildinfo
 ## What you should see
 
 ```
-version: 0.8.0
+version: 0.8.1
 profile: full
 dv_abi: 2
 dv_abi_expected: 2
@@ -51,16 +51,16 @@ same content on one line, which is the form a deploy script reads.
 This part needs the network, so it is not part of the run above.
 
 ```
-# example: omits the other published assets — drt_darwin_arm64,
-# drt_darwin_x86_64, and the _slim ones for the size profile.
-# From v0.6.0-rc.2 this file is drt_linux_x86_64_musl; latest still resolves to the old spelling.
+# example: omits the other published assets — drt_linux_arm64_musl,
+# drt_darwin_arm64, drt_darwin_x86_64, drt_windows_x86_64.exe, and the
+# _slim ones for the size profile.
 BASE=https://github.com/Aloecraft-org/diluvium-drt/releases/latest/download
-curl -fLO $BASE/drt_linux_static_x86_64
+curl -fLO $BASE/drt_linux_x86_64_musl
 curl -fLO $BASE/SHA256SUMS.txt
 sha256sum --ignore-missing -c SHA256SUMS.txt  # shasum -a 256 -c on macOS
-chmod +x drt_linux_static_x86_64
+chmod +x drt_linux_x86_64_musl
 # example: omits making ~/.local/bin and checking it is on your PATH.
-mv drt_linux_static_x86_64 ~/.local/bin/drt
+mv drt_linux_x86_64_musl ~/.local/bin/drt
 drt buildinfo
 ```
 
@@ -70,12 +70,12 @@ at `--version`.
 
 `install.sh` ships beside the binaries, under that same `$BASE`, and does
 the same download and the same check. Point `DRT_MIRROR` at a `file://`
-directory laid out like a release — `v0.4.0/` holding the asset and its
+directory laid out like a release — `v0.8.0/` holding the asset and its
 `SHA256SUMS.txt` — and it installs with no network at all.
 
 ```
 # knobs: DRT_VERSION pins a release, DRT_PREFIX picks the directory,
 # DRT_SLIM=1 takes the size profile.
 curl -fsSL $BASE/install.sh | sh
-DRT_MIRROR=file:///mnt/xfer/drt DRT_VERSION=v0.4.0 sh install.sh
+DRT_MIRROR=file:///mnt/xfer/drt DRT_VERSION=v0.8.0 sh install.sh
 ```

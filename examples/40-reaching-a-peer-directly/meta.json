@@ -1,0 +1,11 @@
+{
+  "name": "40-reaching-a-peer-directly",
+  "teaches": "drt p2p with no relay: a device parks a name at a signalling server (drt p2p --match), a caller asks for the name and maps a local port to what the device forwards, and the session runs between the two of them. The server carries one small record each way and none of the traffic. A name nobody parked is a refusal that says so.",
+  "cmd": "./demo.sh",
+  "needs_network": false,
+  "needs_build": "full",
+  "needs_listener": true,
+  "normalise": [
+    "s|([0-9][0-9]* up, [0-9][0-9]* down)|(<bytes> up, <bytes> down)|"
+  ]
+}

@@ -12,6 +12,8 @@
 //!   nowhere else in this file.
 //! - [`SHIPPED_SUFFIX`], [`SHIPPED_EXACT`]: what counts as a shape in those
 //!   directories.
+//! - [`NOT_A_CONFIG`], [`PLUGIN_MANIFEST`]: the `.json` files in those
+//!   directories that are not configs.
 //! - [`SEP`]: how a repository path is written as a corpus filename.
 //!
 //! No loader is involved, deliberately: this half of the check must hold in
@@ -50,6 +52,11 @@ const SHIPPED_EXACT: &[&str] = &[
     "examples/37-page-connectors/locked.json",
     "examples/38-chat-over-xmpp/deploy.json",
     "examples/39-slow-work-in-a-worker/app.json",
+    "examples/40-reaching-a-peer-directly/device.json",
+    "examples/41-scram-login/app.json",
+    "examples/42-a-plugin/app.json",
+    "examples/43-websocket-bridge/device.json",
+    "examples/43-websocket-bridge/page.json",
     "examples/11-tunnel-and-relay/rendezvous.json",
     "examples/19-a-tunnel-a-program-can-use/park.json",
     "examples/19-a-tunnel-a-program-can-use/claim.json",
@@ -108,6 +115,11 @@ const NOT_COVERED: &[&str] = &[
 /// drt config and not a shape: it is what `script/examples.sh` reads.
 const NOT_A_CONFIG: &str = "meta.json";
 
+/// A plugin's manifest, which the plugin prints and `drt-plugin` reads.
+/// The config loader never sees one, and `examples/42-a-plugin` writes its
+/// own when it is run, so one on disk is not a shape to account for.
+const PLUGIN_MANIFEST: &str = ".plugin.json";
+
 /// `/` in a repository path is `__` in a corpus filename. A corpus file
 /// with no `__` was captured from outside the repository and has no source
 /// to compare against; `README.md` says which and why.
@@ -144,7 +156,7 @@ fn corpus_files() -> Vec<String> {
 // crate that has no other use for one.
 
 /// Every config file under [`SHIPPED`]: every `.json` that is not
-/// [`NOT_A_CONFIG`]. Membership is decided by the two lists above, not
+/// [`NOT_A_CONFIG`] or a [`PLUGIN_MANIFEST`]. Membership is decided by the two lists above, not
 /// here; this is only what is on disk.
 fn shipped_configs() -> Vec<String> {
     fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
@@ -155,11 +167,9 @@ fn shipped_configs() -> Vec<String> {
             let path = entry.path();
             if path.is_dir() {
                 walk(root, &path, out);
-            } else if path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.ends_with(".json") && n != NOT_A_CONFIG)
-            {
+            } else if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                n.ends_with(".json") && n != NOT_A_CONFIG && !n.ends_with(PLUGIN_MANIFEST)
+            }) {
                 out.push(
                     path.strip_prefix(root)
                         .expect("walked from the root")

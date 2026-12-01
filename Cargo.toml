@@ -36,6 +36,8 @@ members = [
     "plugins/webauthn",
     "plugins/xmpp",
     "plugins/aloelite",
+    # A plugin written as an example, built and checked with the rest.
+    "examples/42-a-plugin",
 ]
 
 [workspace.package]
