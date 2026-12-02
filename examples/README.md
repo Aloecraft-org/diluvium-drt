@@ -1,14 +1,14 @@
 # DRT examples
 
 A run-through for someone who has a `drt` binary and has never run anything
-with it. Thirty-eight sittings — thirty-nine directories, because `05` has a
+with it. Forty-four sittings — forty-five directories, because `05` has a
 live twin — meant in order: one idea each, a command block you can paste, and
 an `expected.txt` that is the real output of running it rather than a
 transcription of what it ought to say. A **drt app** is a config plus a
 program; the first two examples are that sentence taken apart, and most of the
 rest are one program run under two or three configs, so every difference
 between the outputs is the config's doing and not the program's. This is not a
-reference. Everything here is v0.8.0.
+reference. Everything here is v0.8.1.
 
 | directory | what it teaches | the command |
 |---|---|---|
@@ -27,7 +27,7 @@ reference. Everything here is v0.8.0.
 | [`11-tunnel-and-relay`](11-tunnel-and-relay) | Two machines that cannot reach each other both dial out to a relay, which splices their legs into one pipe that ssh rides over. | `drt tunnel` |
 | [`12-under-the-hood`](12-under-the-hood) | What every `host.*` call is underneath: the `host/calls` and `host/replies` pair, a token the host echoes back, and a reply of four fields. | `drt run app.dlua` |
 | [`13-stun-server`](13-stun-server) | Run two STUN binding servers and classify this machine's NAT from what they answer. One server is never enough. | `./demo.sh` |
-| [`14-ssh-through-a-tunnel`](14-ssh-through-a-tunnel) | Use your own `ssh` client through DRT with OpenSSH's `ProxyCommand`. `scp`, `rsync`, `sftp` and `-L` come free. | `drt tunnel` |
+| [`14-ssh-through-a-tunnel`](14-ssh-through-a-tunnel) | Use your own `ssh` client through DRT with OpenSSH's `ProxyCommand`. `scp`, `rsync`, `sftp` and `-L` come free. | `drt p2p` |
 | [`15-sending-mail`](15-sending-mail) | Send mail without holding the relay's password, and without being able to choose who the mail is from. | `./demo.sh` |
 | [`16-exec`](16-exec) | `exec/run` runs a local command: a vector, never a shell string; the exit is an answer; and a deadline, a byte cap and an allow list are the deployment's. | `drt run --config deploy.json` |
 | [`17-serving-http`](17-serving-http) | The inbound half: `start` binds the port a config names and hands each request to the program as a queue message; the reply on another queue is the response, and headers cross only by allowlist. | `./demo.sh` |
@@ -53,18 +53,26 @@ reference. Everything here is v0.8.0.
 | [`37-page-connectors`](37-page-connectors) | A page answers a connector family drt does not carry with a JavaScript object: what it returns is the reply, what it throws is an `error`, and the config gates it like any family. Runs in a browser. | `python3 -m http.server` |
 | [`38-chat-over-xmpp`](38-chat-over-xmpp) | The xmpp connector logs in as the deployment's account, whose password the program never holds: a session is a handle to `send`, `recv` and `presence` on, and whom it may write to is the scope's allowlist. | `./demo.sh` |
 | [`39-slow-work-in-a-worker`](39-slow-work-in-a-worker) | A server that stays quick while one request is slow: the slow work is pushed to a spawned worker, its answer lands on the parent's inbox, and other requests are answered in between. | `./demo.sh` |
+| [`40-reaching-a-peer-directly`](40-reaching-a-peer-directly) | `drt p2p` with no relay: a device parks a name at a signalling server, a caller maps a local port to what it forwards, and the session runs between the two. A name nobody parked is a refusal that says so. | `./demo.sh` |
+| [`41-scram-login`](41-scram-login) | The server's half of a SCRAM-SHA-256 login: `crypto/scram_credential` makes the record a server stores, `crypto/scram_verify` checks a proof against it, and neither needs a key in the host. | `drt run --config app.json` |
+| [`42-a-plugin`](42-a-plugin) | A hostcall family `drt` was not built with, as a program it starts on the first call: a `main` of one call, a manifest the plugin prints, a `plugins` entry with a scope, and calls gated like a builtin's. | `./demo.sh` |
+| [`43-websocket-bridge`](43-websocket-bridge) | `drt p2p --listen-ws` puts a WebSocket in front of one TCP target, as websockify does. The deployment names the target and the client cannot. The client is a program on the `ws` connector. | `./demo.sh` |
 
 `drt run` executes one program to completion and exits — no swarm, no
-listeners, no second instance — and it is what `01`–`07`, `10`, `12`, `16`,
-`18`, `23`, `25`, `33`, `36` and `37` use (`37` in a page).
-`drt start` runs the whole deployment: `08` needs it because a child has
-nowhere to live under `drt run`, and `11`, `13`, `17`, `19`, `20`, `22` and
-`24` need it because a config block that serves — `relay`, `stun`, `turn`,
-`wireguard`, `listen` — is a deployment and not a verb. (`20` and `34` use
-both: `20` the relay under `start` and the program that mints a credential
-for it under `run`, `34` the JWKS under `start` and the issuer under `run`.)
-`00`, `09`, `14` and `21` call neither: `buildinfo`, `netcheck`, `tunnel` and
-`wg` are verbs beside those two, not apps.
+listeners, no second instance — and it is what `01`–`07`, `10`, `12`, `15`,
+`16`, `18`, `23`, `25`–`28`, `33`, `36`–`38`, `41` and `42` use (`37` in a
+page).
+`drt start` runs the whole deployment: `08` and `39` need it because a child
+has nowhere to live under `drt run`, and `11`, `13`, `17`, `19`, `20`, `22`,
+`24`, `29`–`31` and `40` need it because a config block that serves — `relay`,
+`stun`, `turn`, `wireguard`, `webrtc`, `listen` — is a deployment and not a
+verb. (`20`, `34` and `43` use both: `20` the relay under `start` and the
+program that mints a credential for it under `run`, `34` the JWKS under
+`start` and the issuer under `run`, `43` the service under `start` and its
+client under `run`.)
+`00`, `09`, `14` and `21` call neither: `buildinfo`, `netcheck`, `p2p` and
+`wg` are verbs beside those two, not apps. `32`, `40` and `43` run `drt p2p`
+as a server: `--match` and `--listen-ws` are roles of that verb.
 
 ## If you only do three
 
@@ -82,13 +90,13 @@ cd examples && ./run-all.sh                       # all, skipping the networked 
 cd examples && ./run-all.sh --net                 # all
 ```
 
-Against a build rather than an installed `drt`, use `--features full -p drt`. A bare
-`cargo build` is a **slim** binary — no `sql`, `ssh`, `rest`, `netcheck`,
-`tunnel` or `relay` — and seventeen of these need those, so they are skipped and
-named rather than run:
+Against a build rather than an installed `drt`, build with `--features
+full`. A bare `cargo build` is a **slim** binary — no `sql`, `ssh`, `rest`,
+`netcheck`, `p2p` or `relay` — and twenty-four of these need those, so they
+are skipped and named rather than run:
 
 ```
-cargo build --release --all-features
+cargo build --release --features full
 cd examples && DRT=../target/release/drt ./run-all.sh
 ```
 
@@ -120,8 +128,9 @@ means somewhere else if you run it from somewhere else. Where you do see a
 `..`, in `02` and `04`, it is a path the run refuses.
 
 Some examples write a file: `04` removes what it wrote before it exits, `07`
-leaves its database on disk and drops the table at the top of every run, and
-`13` and `15` leave a log beside the servers they start. Each lists what it
+leaves its database on disk and drops the table at the top of every run,
+`13`, `15`, `40` and `43` leave a log beside the servers they start, and `42`
+leaves the manifest its plugin printed. Each lists what it
 writes in its own `.gitignore`, so a second run and a fresh checkout print
 what the first run printed.
 
@@ -137,10 +146,16 @@ output.
 
 Named rather than omitted, so you are not left looking for them.
 
-- **`crypto`.** In every build's connector list, and the family `01` uses to
-  show you a `denied` — and no example wires it, because the crypto
-  scope demands a signing key even for the keyless calls. That conflict is
-  unresolved, and it is why `crypto/random` is not answered with no config.
+- **Signing in.** `stdlib:session` (a directory password, then TOTP or a
+  webhook, and forward auth for a proxy), the `ldap` connector and `drt ldap`
+  all want a directory server, which an example cannot ship.
+  `doc/doc_old/Session.md` is the recipe; `crates/drt/tests/session.rs` and
+  `connectors/ldap/tests/openldap.rs` run them against a real slapd.
+- **Topics.** A match server's `--topics` file, its roles, and a JWT as a
+  topic token (`doc/doc_old/P2P.md` §2.4). `32` and `34` name a topic on a
+  server that asks for no token.
+- **Passkeys.** `plugins/webauthn` is a plugin like `42`'s, and its
+  ceremonies want a browser's authenticator on the other end.
 - **`drt repl`** has a line editor (history, arrows, Tab on guest names) and
   is the subject of no example, because every example is a program.
 - **`drt ps`** asks a deployment running under `drt start` with an `ssh`
@@ -151,9 +166,6 @@ Named rather than omitted, so you are not left looking for them.
   The half only `drt start` has — the supervisor, the admit question asked
   before a leg proceeds, the STUN pair — is in [`rendezvous/`](rendezvous),
   which wants a machine on either side and so is neither numbered nor gated.
-- **The browser tier.** The same runtime runs in a page behind a terminal
-  contract (`doc/doc_old/Browser.md`), and the gate above already runs these
-  examples there. What is not numbered is the page itself.
 - **Your own API.** `05-calling-a-rest-api-live` reaches GitHub's because it
   has to name one origin. Pointing it elsewhere is an edit to
   `allowlist.json` and nothing else.

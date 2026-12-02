@@ -545,3 +545,34 @@ Done (branch claude/project-thread-ahs7up-sync):
   stays as the one command a thread runs on its own labelled pull
   request when only Cargo.lock or .claude/log.md conflict; the label's
   comment names it. pytest script/test_sync_prs.py, 6 passed.
+## 2026-11-30 run: the examples, caught up to 0.8.1
+
+Plan: the owner asked for the examples to be read against recent work,
+stale ones updated and new ones added, on a branch he reviews before
+anything merges. Run the gate, read each README against the code and fix
+what is false, then add examples for what 0.8.1 and the p2p work built
+and no numbered example runs. One pull request into `dev` on
+claude/project-thread-k4a3mj, not merged by this run.
+
+Done:
+- The gate passed before any change (38 ran, 3 skipped), so the drift
+  was prose. Fixed in 00, 06, 08, 09, 10, 13, 14, 18, 23, the index and
+  `run-all.sh --help`. Each corrected claim was run or read in the code:
+  a child's budget is attenuated and `host.spawn`'s handle has `push`,
+  a caught budget is reported in the exit status, `netcheck` has
+  `--reflect` and `--port`, `drt stun` is gone.
+- 14's gated command is `drt p2p` and its key file is a `commands.p2p`
+  block; the `tunnel` block it showed is the one going away.
+- New, all in the gate and the config corpus: 40 (`drt p2p` through
+  `--match`, no relay), 41 (SCRAM against RFC 7677 §3), 42 (a plugin,
+  the workspace member `drt-plugin-greet`), 43 (`--listen-ws` with a
+  `ws` connector program as the client).
+- `corpus.rs` does not count a `*.plugin.json` as a config: 42 writes
+  its manifest when it is run.
+- Not built: examples for `stdlib:session` and `ldap` (they want a
+  directory server), topics and JWT topic tokens, and WebAuthn. The
+  index names them under "Not covered".
+- Seen, not changed: `bridge::pump` drops the WebSocket without a close
+  frame when the target closes, so a client reads 1006.
+  `38-chat-over-xmpp` failed once while a `cargo check` ran beside the
+  gate, and passed the five other times it ran.

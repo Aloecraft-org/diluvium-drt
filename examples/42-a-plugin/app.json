@@ -1,0 +1,22 @@
+{
+  "_comment": "One family from a plugin. `plugins` sits beside `connectors`: the key is the family a program calls, and the manifest says which program answers it.",
+
+  "program": { "path": "app.dlua" },
+
+  "_caps": "A plugin's calls are gated like a builtin's. `greet/admin` is not granted, so it is refused before the plugin hears of it.",
+  "caps": [
+    { "capability": "host:greet/hello" },
+    { "capability": "host:greet/shout" },
+    { "capability": "host:capabilities/list" }
+  ],
+
+  "plugins": {
+    "greet": {
+      "_manifest": "Written by `drt-plugin-greet --manifest`, with the program's own path in it. Resolved beside this file.",
+      "manifest": "greet.plugin.json",
+
+      "_scope": "Handed to the plugin before any call. What it means is the plugin's to say and to enforce.",
+      "scope": { "greeting": "hei" }
+    }
+  }
+}
