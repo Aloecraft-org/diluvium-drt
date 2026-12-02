@@ -514,3 +514,34 @@ Done:
   `DRT_TEST_PLUGIN_DRT` names a drt and passed locally on a `full` build.
 - Not built: plugin binaries as release assets, and a CI job that sets
   `DRT_TEST_PLUGIN_DRT` (both `.github`, the plugins thread's proposal).
+
+## 2026-12-01 run: open pull requests into dev stay mergeable
+
+Plan: the owner wants to approve one pull request into dev without
+sending the others back for a conflict fix. Replaying every pair of pull
+requests merged since dev began (#124 to #147) as if they had been open
+together: the conflicts were Cargo.toml members (#150 makes them globs),
+Cargo.lock, .claude/log.md, examples/README.md, and code two refactor
+pull requests both rewrote (netcheck, tunnel, cli). The merge queue
+cannot help with any of these: it only catches pull requests that merge
+cleanly and break each other.
+
+Done (branch claude/project-thread-ahs7up-sync):
+- The owner pointed at aloelite #66, the same idea: on each push to dev,
+  update every open pull request into dev and dispatch its CI, or label
+  it `conflicts-with-dev`. Taken as is (script/sync_prs.py, its tests in
+  script/test_sync_prs.py, .github/workflows/sync-prs.yml), with
+  CI_WORKFLOW ci.yml and one addition: before labelling a conflict,
+  script/merge-dev-mechanical.sh merges dev in when the only conflicts
+  are Cargo.lock (dev's copy, then cargo adds the branch's needs) or
+  .claude/log.md (both sides kept), pushes, and CI is dispatched.
+- Checked: pytest script/test_sync_prs.py, 10 passed. The resolver on
+  replayed pairs: #141 over #138 (Cargo.lock only) merges and
+  `cargo metadata --locked` passes; #141 over #139 exits 3 naming
+  Cargo.toml.
+- Then aloelite #81: a push made with the workflow token starts
+  pull_request runs that wait for approval, so sync-prs now only flags
+  conflicts and pushes nothing. Taken as is. merge-dev-mechanical.sh
+  stays as the one command a thread runs on its own labelled pull
+  request when only Cargo.lock or .claude/log.md conflict; the label's
+  comment names it. pytest script/test_sync_prs.py, 6 passed.
