@@ -133,6 +133,7 @@ to `$PROFILE`. `fish` and `elvish` are there too.
 
 ```
 drt run prog.dlua                    # one program, to completion
+drt prog.dlua a b                    # the same, and a b are the program's `arg`
 drt repl                             # a REPL, which is an instance
 drt repl --unsafe                    # ... with os, io and require in scope
 drt --config app.json start          # the deployment: swarm + listeners + relay

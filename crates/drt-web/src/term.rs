@@ -197,7 +197,7 @@ impl Term {
     }
 
     fn command(&self, argv: &[String]) -> Kind {
-        let cli = match Cli::try_parse_from(argv) {
+        let mut cli = match Cli::try_parse_from(argv) {
             Ok(cli) => cli,
             Err(e) => {
                 let mut text = e.to_string();
@@ -218,6 +218,16 @@ impl Term {
                 };
             }
         };
+        // `drt <file> [args]`, as the shell reads it (`cli::shorthand`).
+        if let Command::File(words) = &cli.command {
+            match cli::shorthand(words) {
+                Ok(run) => cli.command = run,
+                Err(e) => {
+                    say(Fd::Stderr, &format!("drt: {e}\n"));
+                    return Kind::Exited(2);
+                }
+            }
+        }
         let (config, dispatcher) =
             match cli::assemble_under(&cli, self.config.as_ref(), &self.supplied()) {
                 Ok(pair) => pair,
@@ -227,11 +237,13 @@ impl Term {
                 }
             };
         match cli.command {
+            Command::File(_) => unreachable!("`cli::shorthand` replaced it with `Run` above"),
             Command::Run {
                 ref target,
                 file,
                 command,
                 profile,
+                ref args,
             } => {
                 use drt_config::resolve::{classify, Explicit, Requested};
                 // Same classifier as the shell, so `drt run "print('hi')"` in a
@@ -265,6 +277,7 @@ impl Term {
                 let prepared = match requested {
                     Requested::File(path) => drt::run::prepare(
                         Path::new(&path),
+                        args.as_deref(),
                         dispatcher.clone(),
                         config::ceiling(&config),
                         config.root.budget,
@@ -273,6 +286,7 @@ impl Term {
                     Requested::Code(source) => drt::run::prepare_source(
                         &source,
                         "=command",
+                        args.as_deref(),
                         dispatcher.clone(),
                         config::ceiling(&config),
                         config.root.budget,
