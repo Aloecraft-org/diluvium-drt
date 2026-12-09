@@ -226,6 +226,30 @@ fn the_arg_statement_does_not_move_the_programs_lines() {
     assert!(stderr(&out).contains("xyz.dlua\"]:3:"), "{}", stderr(&out));
 }
 
+/// Run a `#!` file this test has just written.
+///
+/// Linux refuses to run a file that any process holds open for writing
+/// ("Text file busy"). This test closed it, but the tests beside it start
+/// processes at the same moment, and a process being started holds a copy
+/// of every descriptor its parent had open until it becomes the program it
+/// was started as. For that instant the file is open for writing in a
+/// process this test never sees. Nothing can be waited on, so the run is
+/// tried again until that process has let go.
+#[cfg(unix)]
+fn output_of_a_new_script(command: &mut Command) -> Output {
+    const TRIES: u32 = 200;
+    const PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
+    for _ in 1..TRIES {
+        match command.output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(PAUSE)
+            }
+            other => return other.unwrap(),
+        }
+    }
+    command.output().unwrap()
+}
+
 /// A file with a `#!` line and no extension is a command: the kernel hands
 /// drt the path it was run by, which always has a slash in it.
 #[cfg(unix)]
@@ -237,21 +261,21 @@ fn a_shebang_makes_a_file_a_command_with_its_own_arguments() {
     write(&tool, &format!("#!{}\n{ECHO}", env!("CARGO_BIN_EXE_drt")));
     std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let out = Command::new("./xyz")
-        .current_dir(dir.path())
-        .args(["cmd_a", "--flag1", "arg1"])
-        .output()
-        .unwrap();
+    let out = output_of_a_new_script(
+        Command::new("./xyz")
+            .current_dir(dir.path())
+            .args(["cmd_a", "--flag1", "arg1"]),
+    );
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(stdout(&out), "./xyz\n1[cmd_a]\n2[--flag1]\n3[arg1]\n");
 
     // Found on PATH, it arrives as the whole path.
-    let out = Command::new("xyz")
-        .env("PATH", dir.path())
-        .current_dir(std::env::temp_dir())
-        .args(["sub"])
-        .output()
-        .unwrap();
+    let out = output_of_a_new_script(
+        Command::new("xyz")
+            .env("PATH", dir.path())
+            .current_dir(std::env::temp_dir())
+            .args(["sub"]),
+    );
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(stdout(&out), format!("{}\n1[sub]\n", tool.display()));
 }
