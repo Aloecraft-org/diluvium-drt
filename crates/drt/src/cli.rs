@@ -170,7 +170,12 @@ pub enum KeyAction {
 }
 
 #[derive(Parser)]
-#[command(name = "drt", version, about = "The Diluvium RunTime")]
+#[command(
+    name = "drt",
+    version,
+    about = "The Diluvium RunTime",
+    after_help = SHORTHAND_HELP
+)]
 pub struct Cli {
     /// Root config file. Flags and env merge over it into one root object.
     #[arg(long, global = true)]
@@ -226,6 +231,23 @@ pub enum Command {
         /// Read the argument as a declared profile name.
         #[arg(short = 'p', long, conflicts_with_all = ["file", "command"])]
         profile: bool,
+        /// Arguments for the program, after `--`. It reads them as Lua's
+        /// `arg`: the words at `arg[1]` on, and what it was run as at `arg[0]`.
+        ///
+        /// After `--` because `run` has always taken drt's own flags on
+        /// either side of the program (`drt run app.dlua --config c.json`),
+        /// so a bare word or flag after it cannot become the program's
+        /// without changing what those command lines mean. `drt <file>
+        /// [args]` is the form with no `--`: there everything after the file
+        /// is the program's.
+        ///
+        /// With none given there is no `arg` at all, and the program is
+        /// loaded exactly as it was before it could have one: defining it
+        /// is a statement in front of the program, which costs the program
+        /// instructions, and a run that asked for no command line keeps the
+        /// budget and the step count it had.
+        #[arg(last = true)]
+        args: Option<Vec<String>>,
     },
     /// Run the deployment: the root program, its swarm, and whatever
     /// listeners the config names. Foreground; a process supervisor
@@ -331,6 +353,53 @@ pub enum Command {
         /// The shell to write the script for.
         shell: clap_complete::Shell,
     },
+    /// `drt <file> [args]`: a first word that is no verb. [`shorthand`]
+    /// turns it into `Run` or refuses it, before anything matches on it.
+    #[command(external_subcommand)]
+    File(Vec<String>),
+}
+
+/// What `drt --help` says about the form no verb names.
+const SHORTHAND_HELP: &str = "\
+A program file runs by name: `drt <file> [args]` is `drt run -f <file> -- [args]`
+for a file that exists and ends in .dlua, or is written with a leading /, ./
+or ../ (so a file starting `#!/usr/bin/env drt` is a command of its own).";
+
+/// The exit status for a command line drt cannot read, which is clap's own.
+const EXIT_USAGE: u8 = 2;
+
+/// `drt <file> [args]` as the `run` it is short for.
+///
+/// The rule is the owner's: the word must have the shape of a program file
+/// (`drt_config::resolve::is_program_shorthand`) and the file must be there.
+/// Only then is it run, and always as a file -- none of `run`'s guessing
+/// between a file, code and a profile applies to a word that got here.
+///
+/// A word of any other shape is a mistyped verb, and is told so in the terms
+/// clap would have used had the shorthand not existed.
+pub fn shorthand(words: &[String]) -> Result<Command, String> {
+    let Some((file, args)) = words.split_first() else {
+        return Err("name a command; see `drt --help`".to_string());
+    };
+    if !drt_config::resolve::is_program_shorthand(file) {
+        return Err(format!(
+            "unrecognized subcommand '{file}'; see `drt --help`. A program file runs by \
+             name when it ends in {} or starts with /, ./ or ../",
+            drt_config::resolve::PROGRAM_EXTENSION
+        ));
+    }
+    if !drt_platform::fs::exists(std::path::Path::new(file)) {
+        return Err(format!("no file '{file}'"));
+    }
+    Ok(Command::Run {
+        target: Some(file.clone()),
+        file: true,
+        command: false,
+        profile: false,
+        // Always a command line, even an empty one: run by name, a program
+        // is a command, and a command can count its words.
+        args: Some(args.to_vec()),
+    })
 }
 
 /// What this binary carries, computed from the features it was actually
@@ -705,6 +774,7 @@ fn run_verb(
     cli: &Cli,
     target: Option<&str>,
     explicit: Option<drt_config::resolve::Explicit>,
+    args: Option<&[String]>,
     config: &RootConfig,
     dispatcher: drt_connector::Dispatcher,
 ) -> ExitCode {
@@ -717,14 +787,14 @@ fn run_verb(
         // when there is nothing there.
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         if crate::drt_root::discover(&cwd, cli.root.as_deref()).is_some() {
-            return run_profile(cli, None);
+            return run_profile(cli, None, args);
         }
         // Outside a root: the config's own program, as it always was.
         let Some(drt_config::Program::Path(path)) = config.root.program.clone() else {
             eprintln!("drt run: name a program, as an argument or as `program` in the config");
             return ExitCode::FAILURE;
         };
-        return drive_run(&path, config, dispatcher);
+        return drive_run(&path, args, config, dispatcher);
     };
 
     // A profile name is only a profile if a root declares it, so the root is
@@ -754,11 +824,11 @@ fn run_verb(
                 eprintln!("drt run: {}", drt_config::resolve::no_such_file(target));
                 return ExitCode::FAILURE;
             }
-            drive_run(&path, config, dispatcher)
+            drive_run(&path, args, config, dispatcher)
         }
-        Requested::Code(source) => drive_source(&source, "=command", config, dispatcher),
+        Requested::Code(source) => drive_source(&source, "=command", args, config, dispatcher),
         Requested::Stdin => match read_stdin() {
-            Ok(source) => drive_source(&source, "=stdin", config, dispatcher),
+            Ok(source) => drive_source(&source, "=stdin", args, config, dispatcher),
             Err(e) => {
                 eprintln!("drt run: cannot read stdin: {e}");
                 ExitCode::FAILURE
@@ -766,7 +836,7 @@ fn run_verb(
         },
         Requested::Stdlib(name) => match crate::stdlib::lookup(&name) {
             Some(crate::stdlib::Kind::Source(src)) => {
-                drive_source(src, &format!("=stdlib:{name}"), config, dispatcher)
+                drive_source(src, &format!("=stdlib:{name}"), args, config, dispatcher)
             }
             // A native program reports on a root; `drt run` has no resolution
             // to hand it, so it says which verb does rather than printing an
@@ -797,7 +867,7 @@ fn run_verb(
                 );
                 return ExitCode::FAILURE;
             }
-            run_profile(cli, Some(&name))
+            run_profile(cli, Some(&name), args)
         }
         Requested::Default => unreachable!("classify never answers Default"),
     }
@@ -808,7 +878,11 @@ fn run_verb(
 /// Through the same `boot` that `start` uses, so the two agree about which
 /// profile is current, where its entry is, and what consent says — and then
 /// stops short of the one step that makes them different.
-fn run_profile(cli: &Cli, profile: Option<&str>) -> ExitCode {
+///
+/// `args` reach the entry as `arg`, as they do for a file. A profile's
+/// declared, typed arguments are `start`'s to merge and deliver; `run` hands
+/// over only the words it was given.
+fn run_profile(cli: &Cli, profile: Option<&str>, args: Option<&[String]>) -> ExitCode {
     let booted = match booted_with(cli, "run", profile) {
         Ok(booted) => booted,
         Err(code) => return code,
@@ -836,7 +910,7 @@ fn run_profile(cli: &Cli, profile: Option<&str>) -> ExitCode {
         eprintln!("drt run: this profile names no program to run");
         return ExitCode::FAILURE;
     };
-    drive_run(&path, &booted.config, booted.dispatcher)
+    drive_run(&path, args, &booted.config, booted.dispatcher)
 }
 
 /// Read every byte of stdin. The piped-code case, and the reason `-` is
@@ -851,11 +925,13 @@ fn read_stdin() -> std::io::Result<String> {
 
 fn drive_run(
     path: &std::path::Path,
+    args: Option<&[String]>,
     config: &RootConfig,
     dispatcher: drt_connector::Dispatcher,
 ) -> ExitCode {
     match run::run(
         path,
+        args,
         std::sync::Arc::new(dispatcher),
         config::ceiling(config),
         config.root.budget,
@@ -875,12 +951,14 @@ fn drive_run(
 fn drive_source(
     source: &str,
     name: &str,
+    args: Option<&[String]>,
     config: &RootConfig,
     dispatcher: drt_connector::Dispatcher,
 ) -> ExitCode {
     match run::run_source(
         source,
         name,
+        args,
         std::sync::Arc::new(dispatcher),
         config::ceiling(config),
         config.root.budget,
@@ -1135,11 +1213,22 @@ pub fn completions(shell: clap_complete::Shell, out: &mut dyn std::io::Write) {
 
 /// The native binary: assemble, then run the verb to completion, sleeping
 /// where the driver says to.
-pub fn main(cli: Cli) -> ExitCode {
+pub fn main(mut cli: Cli) -> ExitCode {
     // Before the first byte goes out: on Windows this is what keeps the C
     // core's `print` and this file's `eprintln!` on the same line ending.
     // A no-op everywhere else.
     drt_platform::stdio::bytes_as_written();
+    // `drt <file> [args]` becomes the `run` it is short for, so nothing
+    // below has a second spelling of `run` to know about.
+    if let Command::File(words) = &cli.command {
+        match shorthand(words) {
+            Ok(run) => cli.command = run,
+            Err(e) => {
+                eprintln!("drt: {e}");
+                return ExitCode::from(EXIT_USAGE);
+            }
+        }
+    }
     // `--root` naming no root is refused before any verb reads it as the
     // no-root path.
     if let Err(e) = crate::drt_root::check_named(cli.root.as_deref()) {
@@ -1183,13 +1272,16 @@ pub fn main(cli: Cli) -> ExitCode {
             file,
             command,
             profile,
+            ref args,
         } => run_verb(
             &cli,
             target.as_deref(),
             explicit(file, command, profile),
+            args.as_deref(),
             &config,
             dispatcher,
         ),
+        Command::File(_) => unreachable!("`shorthand` replaced it with `Run` above"),
         // The root verbs are handled before `assemble` (see `main`), so these
         // arms cannot be reached. Kept as named unreachables rather than
         // deleted, because clap's `Command` must still be exhaustive here and a

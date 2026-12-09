@@ -485,6 +485,7 @@ impl Repl {
         let prepared = (under.connectors)().and_then(|dispatcher| {
             crate::run::prepare(
                 std::path::Path::new(path),
+                None,
                 dispatcher.clone(),
                 under.caps.clone(),
                 under.budget,

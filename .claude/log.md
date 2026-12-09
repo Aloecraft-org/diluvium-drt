@@ -576,3 +576,42 @@ Done:
   frame when the target closes, so a client reads 1006.
   `38-chat-over-xmpp` failed once while a `cargo check` ran beside the
   gate, and passed the five other times it ran.
+
+## 2026-12-09 run: a program file runs by name and gets its arguments
+
+Plan: the owner asked, in the project thread, for `drt <file>` to run
+like `drt run <file>` when the file exists and ends in `.dlua` or starts
+with `/`, `./` or `../`, and for a `#!` program to receive its
+arguments. It is the drt half of `argcli`, the command-line library
+that went to diluvium as its pull request 61. One step on
+claude/project-thread-30er42, into dev.
+
+Done:
+- `Command::File`, clap's external subcommand, which `cli::shorthand`
+  turns into `Run` before anything matches on it. The page's terminal
+  goes through the same function.
+- `run::arg_statement`: the words become `arg={...} ` in front of the
+  program's source, with no newline, so line numbers hold. The instance
+  ABI has queues and no globals, so source is the one way in.
+- `drt run <program> -- [args]`. The words are not taken without `--`
+  there: `drt run app.dlua --config c.json` is in the tests and the
+  examples, and a trailing argument list would have handed `--config`
+  to the program.
+- `tests/run_args.rs`, ten tests against the real binary, a `#!` file
+  found on `PATH` among them.
+
+Learned:
+- The `arg` statement costs the program instructions. Defining it on
+  every run moved where `examples/06-budgets` and
+  `tests/determinism/03-reproducible` stop, so it is defined only when
+  there is a command line to define: always by name, and for `run` only
+  with words after `--`.
+- A sealed program cannot set its exit status. `argcli` raises
+  `exit status 2` for a usage error, which `drt run` prints with a
+  traceback and reports as 1. Asked the owner whether drt should answer
+  an exit call.
+- `require("argcli")` under drt finds the library only as a file beside
+  the program until the diluvium pin carries `diluvium_argcli_source`.
+
+Next: `-Gfsr`, `-Gfsw`, `-Gfsrw` and a grant for a path typed as an
+argument, which need the fs connector to hold more than one place.
