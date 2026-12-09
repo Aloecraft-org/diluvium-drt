@@ -203,6 +203,21 @@ pub struct Cli {
     /// deliberate act, and the one `-y` does not cover.
     #[arg(long, global = true)]
     pub accept_changes: bool,
+    /// Grant the program a file or a directory: `-Gfsr <path>` to read it,
+    /// `-Gfsw <path>` to write it, `-Gfsrw <path>` for both. Give it once
+    /// for each place.
+    ///
+    /// The word stuck to `-G` says what is granted (`fsr` is also spelled
+    /// `fsread`, `fsw` `fswrite` and `fsrw` `fsreadwrite`). Only these are
+    /// built; the form leaves room for other families.
+    #[arg(
+        short = 'G',
+        global = true,
+        num_args = 2,
+        value_names = ["GRANT", "PATH"],
+        action = clap::ArgAction::Append
+    )]
+    pub grant: Vec<String>,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -367,6 +382,28 @@ or ../ (so a file starting `#!/usr/bin/env drt` is a command of its own).";
 
 /// The exit status for a command line drt cannot read, which is clap's own.
 const EXIT_USAGE: u8 = 2;
+
+/// The family `-G` grants places in, and the one a command line's own
+/// wiring answers.
+const GRANT_FAMILY: &str = "fs";
+
+/// The verbs that run a program on this command line, so the ones `-G`
+/// grants for. `drt <file>` is `run`.
+const GRANT_VERBS: &[&str] = &["run", "repl"];
+
+/// The access that only reads: what the program file gets, and the one
+/// grant whose place must already be there.
+const GRANT_READS: &str = "read";
+
+/// What the word stuck to `-G` grants: its spellings, and the fs access
+/// they mean (`drt_connector_fs::ACCESS_READ` and its two neighbours,
+/// written out because this file is compiled without that crate too).
+/// A grant in another family is another row, with another family beside it.
+const GRANT_KINDS: &[(&[&str], &str)] = &[
+    (&["fsr", "fsread"], GRANT_READS),
+    (&["fsw", "fswrite"], "write"),
+    (&["fsrw", "fsreadwrite"], "readwrite"),
+];
 
 /// `drt <file> [args]` as the `run` it is short for.
 ///
@@ -622,7 +659,7 @@ pub fn assemble_under(
     base: Option<&RootConfig>,
     supplied: &Supplied,
 ) -> Result<(RootConfig, drt_connector::Dispatcher), String> {
-    let config = match (&cli.config, base) {
+    let mut config = match (&cli.config, base) {
         (None, Some(base)) => base.clone(),
         (path, _) => {
             let mut config = config::load(path.as_deref())?;
@@ -633,8 +670,199 @@ pub fn assemble_under(
             config
         }
     };
+    grant_command_line(cli, &mut config, supplied)?;
     let dispatcher = dispatcher_for(&config, supplied)?;
     Ok((config, dispatcher))
+}
+
+// depth: what a command line grants
+
+/// A command line with each `-G<grant>` taken apart, which is what
+/// [`Cli`] parses: `-Gfsr <path>` and `-Gfsr=<path>` both become `-G fsr
+/// <path>`. clap reads a short flag's stuck-on value as the only one, so
+/// it cannot read the grant and its path as the two values they are.
+///
+/// Only drt's own words are touched. Everything after `--` is the
+/// program's, and so is everything after the file in `drt <file> [args]`,
+/// which is the first word that is neither a flag nor one of
+/// [`GRANT_VERBS`]; a `-G` in there is the program's flag.
+pub fn split_grants<I, T>(line: I) -> Vec<std::ffi::OsString>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString>,
+{
+    use clap::CommandFactory;
+    // The flags whose next word is their value, which must not be taken
+    // for the verb: read off the parser, so a new one needs nothing here.
+    let valued: Vec<String> = Cli::command()
+        .get_arguments()
+        .filter(|a| a.get_action().takes_values())
+        .filter_map(|a| a.get_long().map(|long| format!("--{long}")))
+        .collect();
+    let mut line = line.into_iter().map(Into::into);
+    let mut out: Vec<std::ffi::OsString> = line.next().into_iter().collect();
+    let mut verb = false;
+    while let Some(word) = line.next() {
+        let text = word.to_string_lossy().into_owned();
+        if text == "--" {
+            out.push(word);
+            break;
+        }
+        if let Some(grant) = text.strip_prefix("-G").filter(|g| !g.is_empty()) {
+            out.push("-G".into());
+            match grant.split_once('=') {
+                Some((kind, path)) => out.extend([kind.into(), path.into()]),
+                None => {
+                    out.push(grant.into());
+                    out.extend(line.next());
+                }
+            }
+        } else if valued.contains(&text) {
+            out.push(word);
+            out.extend(line.next());
+        } else if text.starts_with('-') || verb {
+            out.push(word);
+        } else {
+            out.push(word);
+            if !GRANT_VERBS.contains(&text.as_str()) {
+                break;
+            }
+            verb = true;
+        }
+    }
+    out.extend(line);
+    out
+}
+
+/// `-G`, read: each grant's fs access and the path it names.
+///
+/// Refused here, in the command line's own terms, rather than when the
+/// connector is wired: a word after `-G` that is no grant, a place granted
+/// only for reading that is not there, and a `-G` beside a verb that runs
+/// no program, where it would otherwise be read and dropped. `start` is
+/// such a verb on purpose: what a deployment may reach is its profile's to
+/// say, in a file that can be reviewed.
+pub fn grants(cli: &Cli) -> Result<Vec<(&'static str, &str)>, String> {
+    if !cli.grant.is_empty() && !matches!(cli.command, Command::Run { .. } | Command::Repl { .. }) {
+        return Err(format!(
+            "-G grants a program this command line runs (`drt <file>`, `drt {}`), and this \
+             command runs none",
+            GRANT_VERBS.join("`, `drt ")
+        ));
+    }
+    cli.grant
+        .chunks(2)
+        .map(|pair| {
+            let (kind, path) = (pair[0].as_str(), pair[1].as_str());
+            let access = GRANT_KINDS
+                .iter()
+                .find(|(spellings, _)| spellings.contains(&kind))
+                .map(|(_, access)| *access)
+                .ok_or_else(|| {
+                    let known: Vec<String> = GRANT_KINDS
+                        .iter()
+                        .flat_map(|(spellings, _)| spellings.iter())
+                        .map(|s| format!("-G{s}"))
+                        .collect();
+                    format!("-G{kind} is no grant; the grants are {}", known.join(", "))
+                })?;
+            if access == GRANT_READS && !drt_platform::fs::exists(std::path::Path::new(path)) {
+                return Err(format!("-G{kind} {path}: there is no '{path}' to read"));
+            }
+            Ok((access, path))
+        })
+        .collect()
+}
+
+/// The program file a `run` names, when it names one that is there.
+fn program_file(command: &Command) -> Option<&str> {
+    use drt_config::resolve::{classify, Requested};
+    let Command::Run {
+        target: Some(target),
+        file,
+        command,
+        profile,
+        ..
+    } = command
+    else {
+        return None;
+    };
+    let named = classify(target, explicit(*file, *command, *profile), &[]);
+    (matches!(named, Requested::File(_)) && drt_platform::fs::exists(std::path::Path::new(target)))
+        .then_some(target.as_str())
+}
+
+/// Wire `fs` to what the command line grants: each `-G` place, the program
+/// file for reading, and the program's words as paths it may claim
+/// (`drt_connector_fs::PlacesScope`).
+///
+/// Only for a command line that says something: a `-G`, or words for the
+/// program, which `drt <file>` always has and `drt run` has after `--`. A
+/// bare `drt run app.dlua` is as it was, with no `fs` at all.
+///
+/// A config that wires `fs` has already said where files are, and its
+/// answer stands: the program's words are judged against that place, and a
+/// `-G` beside it is refused, since one family is answered by one
+/// connector and nothing says which of the two a path would mean.
+fn grant_command_line(
+    cli: &Cli,
+    config: &mut RootConfig,
+    supplied: &Supplied,
+) -> Result<(), String> {
+    let grants = grants(cli)?;
+    let words = match &cli.command {
+        Command::Run { args, .. } => args.as_deref(),
+        _ => None,
+    };
+    if grants.is_empty() && words.is_none() {
+        return Ok(());
+    }
+    let refuse = |why: &str| match grants.is_empty() {
+        true => Ok(()),
+        false => Err(format!("-G grants a place in `{GRANT_FAMILY}`, and {why}")),
+    };
+    if config.connectors.contains_key(GRANT_FAMILY) || config.plugins.contains_key(GRANT_FAMILY) {
+        return refuse(
+            "this config wires that family to a place of its own; grant the place there, \
+             or leave the family out of the config",
+        );
+    }
+    if supplied.contains_key(GRANT_FAMILY) {
+        return refuse("this host answers that family itself");
+    }
+    if !crate::connectors::builtin(GRANT_FAMILY).is_some_and(|b| b.carried()) {
+        return refuse("this build does not carry that family");
+    }
+    let text = |s: &str| rmpv::Value::from(s);
+    let place = |path: &str, access: &str| {
+        rmpv::Value::Map(vec![
+            (text("path"), text(path)),
+            (text("access"), text(access)),
+        ])
+    };
+    let mut places: Vec<rmpv::Value> = grants
+        .iter()
+        .map(|(access, path)| place(path, access))
+        .collect();
+    places.extend(program_file(&cli.command).map(|file| place(file, GRANT_READS)));
+    // A page has no working directory, and its filesystem starts at `/`.
+    let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    let scope = rmpv::Value::Map(vec![
+        (text("base"), text(&base.to_string_lossy())),
+        (text("places"), rmpv::Value::Array(places)),
+        (
+            text("typed"),
+            rmpv::Value::Array(words.unwrap_or_default().iter().map(|w| text(w)).collect()),
+        ),
+    ]);
+    config.connectors.insert(
+        GRANT_FAMILY.into(),
+        drt_config::ConnectorWiring {
+            backing: None,
+            scope: Some(drt_caps::Scope(scope)),
+        },
+    );
+    Ok(())
 }
 
 /// The connectors a config wires, checked: what every command gets, and
@@ -883,6 +1111,14 @@ fn run_verb(
 /// declared, typed arguments are `start`'s to merge and deliver; `run` hands
 /// over only the words it was given.
 fn run_profile(cli: &Cli, profile: Option<&str>, args: Option<&[String]>) -> ExitCode {
+    // A profile is wired from its own config, which `-G` never reaches.
+    if !cli.grant.is_empty() {
+        eprintln!(
+            "drt run: -G does not reach a profile; what a profile may reach is its \
+             config's to say"
+        );
+        return ExitCode::from(EXIT_USAGE);
+    }
     let booted = match booted_with(cli, "run", profile) {
         Ok(booted) => booted,
         Err(code) => return code,
@@ -1228,6 +1464,11 @@ pub fn main(mut cli: Cli) -> ExitCode {
                 return ExitCode::from(EXIT_USAGE);
             }
         }
+    }
+    // Before the verbs that never reach `assemble`, where it is read again.
+    if let Err(e) = grants(&cli) {
+        eprintln!("drt: {e}");
+        return ExitCode::from(EXIT_USAGE);
     }
     // `--root` naming no root is refused before any verb reads it as the
     // no-root path.

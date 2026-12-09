@@ -197,7 +197,7 @@ impl Term {
     }
 
     fn command(&self, argv: &[String]) -> Kind {
-        let mut cli = match Cli::try_parse_from(argv) {
+        let mut cli = match Cli::try_parse_from(cli::split_grants(argv)) {
             Ok(cli) => cli,
             Err(e) => {
                 let mut text = e.to_string();
