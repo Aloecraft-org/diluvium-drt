@@ -17,10 +17,19 @@
 //! bound its own file sizes and the instruction budget does not reach the
 //! filesystem, so this is the only bound there is.
 //!
+//! A command line grants differently, and [`PlacesScope`] is that: several
+//! places instead of one, each a file or a directory with an access of its
+//! own, and the program names a path the way the person typed it, relative
+//! to where they typed it or absolute. `drt -Gfsr <path>` makes one, the
+//! program file a command names is one, and `fs/claim` makes one out of a
+//! word the person typed as an argument. A path in none of them is
+//! `denied`, in those words, and never reported as missing: nobody looked.
+//!
 //! ## surface block
 //!
-//! - [`FsConnector`]: `fs/read`, `fs/write`, `fs/list`, `fs/remove`.
-//! - The two places a scope can grant, decided by [`Grant::parse`]:
+//! - [`FsConnector`]: `fs/read`, `fs/write`, `fs/list`, `fs/remove`,
+//!   `fs/stat`, `fs/claim`.
+//! - The three things a scope can grant, decided by [`Grant::parse`]:
 //!   - a directory, [`FsScope`]: `"dir"` or `{scope, access, max_bytes}`,
 //!     over the host's filesystem.
 //!   - a volume, `{volume_file, volume, mount_point, access, max_bytes}`:
@@ -28,10 +37,15 @@
 //!     mounted at startup, with the same jail rooted at its `/`. `volume`
 //!     defaults to [`DEFAULT_VOLUME`] and is made when the file has none of
 //!     that name; `mount_point` defaults to the volume root.
-//! - Configurable: `DEFAULT_MAX_BYTES`, [`DEFAULT_VOLUME`].
+//!   - places, [`PlacesScope`]: `{base, places: [{path, access}], typed,
+//!     max_bytes}`, over the host's filesystem.
+//! - What a place allows: [`Access::parse`].
+//! - Configurable: `DEFAULT_MAX_BYTES`, [`DEFAULT_VOLUME`], and the
+//!   spellings of an access: [`ACCESS_READ`], [`ACCESS_WRITE`] (a place
+//!   only) and [`ACCESS_READWRITE`].
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 
@@ -44,6 +58,14 @@ const DEFAULT_MAX_BYTES: u64 = 1024 * 1024;
 /// name a page's cdn/fs.mjs uses, so a file moved between the two opens
 /// the same tree.
 pub const DEFAULT_VOLUME: &str = "drt";
+/// The accesses a grant can carry. `read` and `readwrite` are the C host's
+/// two spellings (`dhost.c`) and all a directory or a volume takes; a
+/// place may also be `write`, somewhere a program leaves things and cannot
+/// read them back. Public because a command line that grants a place
+/// spells them the same way.
+pub const ACCESS_READ: &str = "read";
+pub const ACCESS_WRITE: &str = "write";
+pub const ACCESS_READWRITE: &str = "readwrite";
 
 /// What the host granted: a directory, how much of it, and how large a file
 /// may be. Field names match discofetch's `cap6.host.lua` so a deployment
@@ -135,44 +157,66 @@ impl FsScope {
         rel: &str,
         must_exist: bool,
     ) -> Result<PathBuf, String> {
-        let root = self.root(fs)?;
+        self.locate(fs, rel, must_exist).map_err(Refusal::sentence)
+    }
+
+    /// [`FsScope::resolve`], saying which kind of no it is: the path is
+    /// outside the scope, or it is inside and would not resolve.
+    fn locate(&self, fs: &dyn Backend, rel: &str, must_exist: bool) -> Result<PathBuf, Refusal> {
+        let root = self.root(fs).map_err(Refusal::Unresolved)?;
         let rel_path = Path::new(rel);
         if names_a_root(rel_path) {
-            return Err(format!(
+            return Err(Refusal::Outside(format!(
                 "'{rel}' is absolute; name a path inside the granted scope"
-            ));
+            )));
         }
         if rel.is_empty() {
-            return Err("the path is empty".into());
+            return Err(Refusal::Unresolved("the path is empty".into()));
         }
         // Lexically first: an escape reads the same whether or not the
         // target exists, which is a clearer message and one less thing a
         // probe can learn from the difference.
         if !lexically_within(&root, rel_path) {
-            return Err(outside(rel));
+            return Err(Refusal::Outside(outside(rel)));
         }
         let joined = root.join(rel_path);
         let resolved = if must_exist {
             fs.canonicalize(&joined)
-                .map_err(|e| format!("'{rel}': {e}"))?
+                .map_err(|e| Refusal::Unresolved(format!("'{rel}': {e}")))?
         } else {
             let parent = joined
                 .parent()
-                .ok_or_else(|| format!("'{rel}' has no parent directory"))?;
-            let parent = fs
-                .canonicalize(parent)
-                .map_err(|e| format!("'{rel}': the containing directory {e}"))?;
+                .ok_or_else(|| Refusal::Unresolved(format!("'{rel}' has no parent directory")))?;
+            let parent = fs.canonicalize(parent).map_err(|e| {
+                Refusal::Unresolved(format!("'{rel}': the containing directory {e}"))
+            })?;
             let name = joined
                 .file_name()
-                .ok_or_else(|| format!("'{rel}' names no file"))?;
+                .ok_or_else(|| Refusal::Unresolved(format!("'{rel}' names no file")))?;
             parent.join(name)
         };
         // And again on what the filesystem actually resolved to, which is
         // where a symlink pointing out of the jail is caught.
         if !resolved.starts_with(&root) {
-            return Err(outside(rel));
+            return Err(Refusal::Outside(outside(rel)));
         }
         Ok(resolved)
+    }
+}
+
+/// Why a path was not resolved inside a scope.
+enum Refusal {
+    /// It names somewhere the scope does not reach.
+    Outside(String),
+    /// It is inside, and the filesystem would not resolve it.
+    Unresolved(String),
+}
+
+impl Refusal {
+    fn sentence(self) -> String {
+        match self {
+            Refusal::Outside(s) | Refusal::Unresolved(s) => s,
+        }
     }
 }
 
@@ -251,22 +295,397 @@ struct GrantScopeType {
 impl ScopeType for GrantScopeType {
     fn describe(&self) -> &str {
         "a directory: \"path\", or {scope, access?: read|readwrite, max_bytes?}; or a volume: \
-         {volume_file, volume?, mount_point?, access?, max_bytes?}"
+         {volume_file, volume?, mount_point?, access?, max_bytes?}; or places: \
+         {base, places: [{path, access?}], typed?, max_bytes?}"
     }
 
     fn validate(&self, scope: Option<&Scope>) -> Result<(), String> {
-        let (jail, fs) = Grant::parse(scope)?.open(&self.fs, &self.volumes)?;
-        jail.root(&*fs).map(|_| ())
+        Grant::parse(scope)?
+            .open(&self.fs, &self.volumes, &Arc::default())?
+            .check()
     }
 }
-
-// depth: a volume scope
 
 /// What a scope grants.
 pub enum Grant {
     Dir(FsScope),
     Volume(VolumeScope),
+    Places(PlacesScope),
 }
+
+/// A grant, opened: what answers "may this call touch this path", and the
+/// filesystem the answer is about.
+enum Jail {
+    /// One directory, and paths inside it. A volume is this, rooted at the
+    /// volume's `/`.
+    Scope(FsScope, Arc<dyn Backend>),
+    /// Several places, and paths as the person typed them.
+    Places(PlacesScope, Arc<dyn Backend>, Arc<Claims>),
+}
+
+/// The places `fs/claim` has made, for the life of the connector: each a
+/// resolved path and what may be done there.
+type Claims = Mutex<Vec<(PathBuf, Access)>>;
+
+/// What may be done at a place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Access {
+    reads: bool,
+    writes: bool,
+}
+
+impl Access {
+    /// The access a scope or a call spells, `read` when it spells none, or
+    /// the word itself when it is none of the three.
+    fn parse(word: Option<&str>) -> Result<Access, &str> {
+        let (reads, writes) = match word {
+            None | Some(ACCESS_READ) => (true, false),
+            Some(ACCESS_WRITE) => (false, true),
+            Some(ACCESS_READWRITE) => (true, true),
+            Some(other) => return Err(other),
+        };
+        Ok(Access { reads, writes })
+    }
+
+    fn with(self, other: Access) -> Access {
+        Access {
+            reads: self.reads || other.reads,
+            writes: self.writes || other.writes,
+        }
+    }
+
+    /// Whether everything `asked` is in this.
+    fn covers(self, asked: Access) -> bool {
+        self.with(asked) == self
+    }
+
+    fn of_scope(sc: &FsScope) -> Access {
+        Access {
+            reads: true,
+            writes: sc.writable(),
+        }
+    }
+}
+
+// depth: places, the command line's grant
+
+/// Several places, each with an access of its own, and the words that may
+/// become one.
+///
+/// What a command line grants. A program run as a command is handed paths
+/// by the person who typed them, so it names a path as they did: relative
+/// to `base`, the directory the command was typed in, or absolute. That is
+/// the one difference from [`FsScope`], where the program names files
+/// inside a directory it never sees the name of, and it is why this is a
+/// second jail and not a list of the first: a path here is checked against
+/// every place by where it really is, and there is no inside to be
+/// relative to.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlacesScope {
+    /// Where a relative path starts.
+    base: PathBuf,
+    /// What is granted outright: a file, or a directory and all under it.
+    places: Vec<PlaceSpec>,
+    /// The words the person typed for the program. `fs/claim` turns one
+    /// into a place, with the access the program asks for, and refuses a
+    /// path that is none of them: the program says which of its words are
+    /// paths, and cannot say a path nobody typed.
+    #[serde(default)]
+    typed: Vec<String>,
+    /// Cap on a single file, both directions.
+    #[serde(default)]
+    max_bytes: Option<u64>,
+}
+
+/// One granted place, as the scope spells it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlaceSpec {
+    /// Relative to the scope's `base`, or absolute.
+    path: String,
+    /// [`ACCESS_READ`] (the default), [`ACCESS_WRITE`] or
+    /// [`ACCESS_READWRITE`].
+    #[serde(default)]
+    access: Option<String>,
+}
+
+impl PlaceSpec {
+    /// Spelled right, or [`PlacesScope::parse`] refused the scope; a place
+    /// that somehow is not allows nothing.
+    fn access(&self) -> Access {
+        Access::parse(self.access.as_deref()).unwrap_or(Access {
+            reads: false,
+            writes: false,
+        })
+    }
+}
+
+impl PlacesScope {
+    fn parse(value: &rmpv::Value) -> Result<Self, String> {
+        let parsed: PlacesScope = rmpv::ext::from_value(value.clone())
+            .map_err(|e| format!("scope does not parse: {e}"))?;
+        if parsed.base.as_os_str().is_empty() {
+            return Err("base names no directory".into());
+        }
+        for place in &parsed.places {
+            if place.path.is_empty() {
+                return Err("a place names no path".into());
+            }
+            Access::parse(place.access.as_deref()).map_err(|other| {
+                format!(
+                    "a place's access must be \"{ACCESS_READ}\", \"{ACCESS_WRITE}\" or \
+                     \"{ACCESS_READWRITE}\" (got '{other}' for '{}')",
+                    place.path
+                )
+            })?;
+        }
+        Ok(parsed)
+    }
+
+    fn max_bytes(&self) -> u64 {
+        self.max_bytes.unwrap_or(DEFAULT_MAX_BYTES)
+    }
+
+    /// Where a path really is, whether or not anything is there yet.
+    fn real(&self, fs: &dyn Backend, path: &str) -> Result<PathBuf, String> {
+        real_path(fs, &self.base, path)
+    }
+
+    /// What the places say about a resolved path: `None` when it is in
+    /// none of them, otherwise everything the ones that hold it allow.
+    fn access(&self, fs: &dyn Backend, claims: &Claims, real: &Path) -> Option<Access> {
+        let granted = self.places.iter().filter_map(|place| {
+            let root = self.real(fs, &place.path).ok()?;
+            Some((root, place.access()))
+        });
+        let claimed = claims.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        granted
+            .chain(claimed)
+            .filter(|(root, _)| real.starts_with(root))
+            .map(|(_, access)| access)
+            .reduce(Access::with)
+    }
+
+    /// Whether the person typed `path` for the program: as a word of its
+    /// own, or as the value stuck to a flag (`--out=<path>`, `-o<path>`).
+    fn typed(&self, path: &str) -> bool {
+        self.typed.iter().any(|word| {
+            word == path
+                || word.strip_suffix(path).is_some_and(|flag| {
+                    let short = flag.len() == 2 && flag != "--";
+                    flag.starts_with('-') && (flag.ends_with('=') || short)
+                })
+        })
+    }
+}
+
+/// What a path outside every place is told. `denied`, and in these words,
+/// so a program can say "not granted" where it would have said "not there".
+fn ungranted(path: &str) -> CallError {
+    CallError::denied(format!("'{path}' is outside what this program was granted"))
+}
+
+/// `path` from `base`, with `.` and `..` folded and every part that
+/// exists resolved through the filesystem, symlinks included. The part
+/// that does not exist yet is kept as written, so a file about to be made
+/// has a place to be checked against as much as one that is there.
+///
+/// Folded before the filesystem is asked, and the answer is what gets
+/// opened: the path that was checked and the path that is used are one
+/// path, whatever a symlink on the way does with `..`.
+fn real_path(fs: &dyn Backend, base: &Path, path: &str) -> Result<PathBuf, String> {
+    use std::path::Component;
+    if path.is_empty() {
+        return Err("the path is empty".into());
+    }
+    let named = Path::new(path);
+    let joined = if names_a_root(named) {
+        named.to_path_buf()
+    } else {
+        base.join(named)
+    };
+    let mut head = PathBuf::new();
+    for part in joined.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(head.components().next_back(), Some(Component::Normal(_))) {
+                    head.pop();
+                } else if !head.has_root() {
+                    head.push(part);
+                }
+            }
+            other => head.push(other),
+        }
+    }
+    let mut tail = Vec::new();
+    loop {
+        if let Ok(mut real) = fs.canonicalize(&head) {
+            real.extend(tail.iter().rev());
+            return Ok(real);
+        }
+        match head.file_name() {
+            Some(name) => tail.push(name.to_os_string()),
+            None => return Err(format!("'{path}' starts nowhere this filesystem has")),
+        }
+        head.pop();
+    }
+}
+
+impl Jail {
+    fn fs(&self) -> &dyn Backend {
+        match self {
+            Jail::Scope(_, fs) | Jail::Places(_, fs, _) => &**fs,
+        }
+    }
+
+    fn max_bytes(&self) -> u64 {
+        match self {
+            Jail::Scope(sc, _) => sc.max_bytes(),
+            Jail::Places(places, ..) => places.max_bytes(),
+        }
+    }
+
+    /// What startup refuses by name: a scope directory that will not
+    /// resolve, and a place granted only for reading that is not there. A
+    /// place that may be written may be a file nobody has made yet.
+    fn check(&self) -> Result<(), String> {
+        match self {
+            Jail::Scope(sc, fs) => sc.root(&**fs).map(|_| ()),
+            Jail::Places(places, fs, _) => {
+                for place in &places.places {
+                    let real = places.real(&**fs, &place.path)?;
+                    if !place.access().writes && fs.metadata(&real).is_err() {
+                        return Err(format!(
+                            "'{}' is granted for reading and is not there",
+                            place.path
+                        ));
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// The path `call` may touch, or the refusal. `writes` is whether the
+    /// call changes what is there, which places judge per path and a scope
+    /// judged before it got here; `must_exist` is false for a file a write
+    /// may be about to make.
+    fn locate(
+        &self,
+        call: &str,
+        path: &str,
+        writes: bool,
+        must_exist: bool,
+    ) -> Result<PathBuf, CallError> {
+        match self {
+            Jail::Scope(sc, fs) => sc.resolve(&**fs, path, must_exist).map_err(CallError::new),
+            Jail::Places(places, fs, claims) => {
+                let real = places.real(&**fs, path).map_err(CallError::new)?;
+                match places.access(&**fs, claims, &real) {
+                    None => Err(ungranted(path)),
+                    Some(held) if writes && !held.writes => Err(CallError::denied(format!(
+                        "'{path}' was granted for reading, and '{call}' writes"
+                    ))),
+                    Some(held) if !writes && !held.reads => Err(CallError::denied(format!(
+                        "'{path}' was granted for writing, and '{call}' reads"
+                    ))),
+                    Some(_) => Ok(real),
+                }
+            }
+        }
+    }
+
+    /// `fs/stat`: what is at a path, in the shape plain diluvium answers
+    /// with. `readable` and `writable` say what the grant allows, which
+    /// here is the permission that decides.
+    fn stat(&self, path: &str) -> CallResult {
+        let (real, held) = match self {
+            Jail::Scope(sc, fs) => match sc.locate(&**fs, path, false) {
+                Ok(real) => (Some(real), Access::of_scope(sc)),
+                Err(Refusal::Outside(why)) => return Err(CallError::denied(why)),
+                // Inside, and its directory is not there: nothing exists
+                // at it and nothing can be made at it.
+                Err(Refusal::Unresolved(_)) => (None, Access::of_scope(sc)),
+            },
+            Jail::Places(places, fs, claims) => {
+                let real = places.real(&**fs, path).map_err(CallError::new)?;
+                let held = places
+                    .access(&**fs, claims, &real)
+                    .ok_or_else(|| ungranted(path))?;
+                (Some(real), held)
+            }
+        };
+        let fs = self.fs();
+        let found = real.as_deref().and_then(|real| fs.metadata(real).ok());
+        Ok(rmpv::Value::Map(match found {
+            Some(meta) => vec![
+                ("exists".into(), true.into()),
+                (
+                    "kind".into(),
+                    if meta.is_dir { "dir" } else { "file" }.into(),
+                ),
+                ("size".into(), meta.len.into()),
+                ("readable".into(), held.reads.into()),
+                ("writable".into(), held.writes.into()),
+            ],
+            None => {
+                let makeable = real
+                    .as_deref()
+                    .and_then(Path::parent)
+                    .and_then(|parent| fs.metadata(parent).ok())
+                    .is_some_and(|parent| parent.is_dir);
+                vec![
+                    ("exists".into(), false.into()),
+                    ("writable".into(), (held.writes && makeable).into()),
+                ]
+            }
+        }))
+    }
+
+    /// `fs/claim`: the program says a word it was handed is a path, and
+    /// asks to reach it. A scope answers whether the path is inside it. A
+    /// command line's places take the path in as a place of its own when
+    /// the person typed it, and refuse it when nobody did.
+    fn claim(&self, path: &str, asked: Access) -> CallResult {
+        match self {
+            Jail::Scope(sc, fs) => {
+                match sc.locate(&**fs, path, false) {
+                    Err(Refusal::Outside(why)) => return Err(CallError::denied(why)),
+                    Ok(_) | Err(Refusal::Unresolved(_)) => {}
+                }
+                if !Access::of_scope(sc).covers(asked) {
+                    return Err(CallError::denied(format!(
+                        "'{path}' is in a scope granted for reading"
+                    )));
+                }
+            }
+            Jail::Places(places, fs, claims) => {
+                let real = places.real(&**fs, path).map_err(CallError::new)?;
+                let held = places.access(&**fs, claims, &real);
+                if held.is_some_and(|held| held.covers(asked)) {
+                    return Ok(true.into());
+                }
+                if !places.typed(path) {
+                    return Err(match held {
+                        Some(_) => CallError::denied(format!(
+                            "'{path}' was granted for less than this asks"
+                        )),
+                        None => ungranted(path),
+                    });
+                }
+                claims
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push((real, asked));
+            }
+        }
+        Ok(true.into())
+    }
+}
+
+// depth: a volume scope
 
 /// An aloelite volume, as a scope names it.
 #[derive(Debug, Clone, Deserialize)]
@@ -284,12 +703,18 @@ pub struct VolumeScope {
 }
 
 impl Grant {
-    /// A map naming `volume_file` is a volume; anything else is a directory.
+    /// A map naming `volume_file` is a volume and one naming `places` is
+    /// places; anything else is a directory.
     pub fn parse(scope: Option<&Scope>) -> Result<Grant, String> {
-        let names_a_volume = scope
-            .and_then(|Scope(v)| v.as_map())
-            .is_some_and(|m| m.iter().any(|(k, _)| k.as_str() == Some("volume_file")));
-        if !names_a_volume {
+        let names = |key: &str| {
+            scope
+                .and_then(|Scope(v)| v.as_map())
+                .is_some_and(|m| m.iter().any(|(k, _)| k.as_str() == Some(key)))
+        };
+        if let (true, Some(Scope(value))) = (names("places"), scope) {
+            return PlacesScope::parse(value).map(Grant::Places);
+        }
+        if !names("volume_file") {
             return FsScope::parse(scope).map(Grant::Dir);
         }
         let Some(Scope(value)) = scope else {
@@ -317,21 +742,23 @@ impl Grant {
 
     /// The jail and the filesystem it runs over. A volume is opened once
     /// per connector and kept, so its mount is held for the connector's
-    /// life rather than made per call.
+    /// life rather than made per call; `claims` are kept the same way.
     fn open(
         self,
         host: &Arc<dyn Backend>,
         volumes: &Volumes,
-    ) -> Result<(FsScope, Arc<dyn Backend>), String> {
+        claims: &Arc<Claims>,
+    ) -> Result<Jail, String> {
         match self {
-            Grant::Dir(sc) => Ok((sc, host.clone())),
+            Grant::Dir(sc) => Ok(Jail::Scope(sc, host.clone())),
+            Grant::Places(places) => Ok(Jail::Places(places, host.clone(), claims.clone())),
             Grant::Volume(v) => {
                 let jail = FsScope {
                     scope: PathBuf::from("/"),
                     access: v.access.clone(),
                     max_bytes: v.max_bytes,
                 };
-                Ok((jail, volumes.get(&v)?))
+                Ok(Jail::Scope(jail, volumes.get(&v)?))
             }
         }
     }
@@ -394,6 +821,15 @@ struct PathArgs {
 }
 
 #[derive(Debug, Deserialize)]
+struct ClaimArgs {
+    path: String,
+    /// [`ACCESS_READ`] (the default), [`ACCESS_WRITE`] or
+    /// [`ACCESS_READWRITE`].
+    #[serde(default)]
+    access: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct WriteArgs {
     path: String,
     /// Bytes to write. A Lua string arrives as msgpack str or bin; both are
@@ -415,6 +851,7 @@ fn bytes_of(value: &rmpv::Value) -> Option<Vec<u8>> {
 pub struct FsConnector {
     fs: Arc<dyn Backend>,
     volumes: Arc<Volumes>,
+    claims: Arc<Claims>,
 }
 
 impl FsConnector {
@@ -425,6 +862,7 @@ impl FsConnector {
         FsConnector {
             fs: drt_platform::fs::host(),
             volumes: Arc::default(),
+            claims: Arc::default(),
         }
     }
 
@@ -433,6 +871,7 @@ impl FsConnector {
         FsConnector {
             fs,
             volumes: Arc::default(),
+            claims: Arc::default(),
         }
     }
 }
@@ -458,34 +897,38 @@ impl Connector for FsConnector {
         args: Option<rmpv::Value>,
         scope: Option<&Scope>,
     ) -> CallResult {
-        let (sc, fs) = Grant::parse(scope)
-            .and_then(|g| g.open(&self.fs, &self.volumes))
+        let jail = Grant::parse(scope)
+            .and_then(|g| g.open(&self.fs, &self.volumes, &self.claims))
             .map_err(CallError::new)?;
+        let fs = jail.fs();
         let need_args = |what: &str| -> Result<rmpv::Value, CallError> {
             args.clone()
                 .ok_or_else(|| CallError::new(format!("{call} takes args {what}")))
         };
-        let writing = matches!(call, "fs/write" | "fs/remove");
-        if writing && !sc.writable() {
-            return Err(CallError::new(format!(
-                "'{call}' needs access = \"readwrite\"; this scope is read-only"
-            )));
+        // A read-only scope refuses a writing call for what it is, before
+        // it reads what the call names. Places decide per path, in `locate`.
+        if let (Jail::Scope(sc, _), "fs/write" | "fs/remove") = (&jail, call) {
+            if !sc.writable() {
+                return Err(CallError::new(format!(
+                    "'{call}' needs access = \"{ACCESS_READWRITE}\"; this scope is read-only"
+                )));
+            }
         }
 
         match call {
             "fs/read" => {
                 let a: PathArgs = rmpv::ext::from_value(need_args("{path}")?)
                     .map_err(|e| CallError::new(format!("{call} args: {e}")))?;
-                let path = sc.resolve(&*fs, &a.path, true).map_err(CallError::new)?;
+                let path = jail.locate(call, &a.path, false, true)?;
                 let meta = fs
                     .metadata(&path)
                     .map_err(|e| CallError::new(format!("'{}': {e}", a.path)))?;
-                if meta.len > sc.max_bytes() {
+                if meta.len > jail.max_bytes() {
                     return Err(CallError::new(format!(
                         "'{}' is {} bytes, past the {}-byte cap this scope allows",
                         a.path,
                         meta.len,
-                        sc.max_bytes()
+                        jail.max_bytes()
                     )));
                 }
                 let bytes = fs
@@ -503,19 +946,19 @@ impl Connector for FsConnector {
                     .as_ref()
                     .and_then(bytes_of)
                     .ok_or_else(|| CallError::new("fs/write needs data (a string)"))?;
-                let path = sc.resolve(&*fs, &a.path, false).map_err(CallError::new)?;
+                let path = jail.locate(call, &a.path, true, false)?;
                 let existing = if a.append {
                     fs.metadata(&path).map(|m| m.len).unwrap_or(0)
                 } else {
                     0
                 };
-                if existing + data.len() as u64 > sc.max_bytes() {
+                if existing + data.len() as u64 > jail.max_bytes() {
                     return Err(CallError::new(format!(
                         "writing '{}' would reach {} bytes, past the {}-byte cap this scope \
                          allows",
                         a.path,
                         existing + data.len() as u64,
-                        sc.max_bytes()
+                        jail.max_bytes()
                     )));
                 }
                 fs.write(&path, &data, a.append)
@@ -531,7 +974,7 @@ impl Connector for FsConnector {
                     Some(p) => p.to_string(),
                     None => ".".to_string(),
                 };
-                let dir = sc.resolve(&*fs, &rel, true).map_err(CallError::new)?;
+                let dir = jail.locate(call, &rel, false, true)?;
                 let names = fs
                     .read_dir(&dir)
                     .map_err(|e| CallError::new(format!("'{rel}': {e}")))?;
@@ -542,14 +985,30 @@ impl Connector for FsConnector {
             "fs/remove" => {
                 let a: PathArgs = rmpv::ext::from_value(need_args("{path}")?)
                     .map_err(|e| CallError::new(format!("{call} args: {e}")))?;
-                let path = sc.resolve(&*fs, &a.path, true).map_err(CallError::new)?;
+                let path = jail.locate(call, &a.path, true, true)?;
                 fs.remove_file(&path)
                     .map_err(|e| CallError::new(format!("'{}': {e}", a.path)))?;
                 Ok(rmpv::Value::Nil)
             }
+            "fs/stat" => {
+                let a: PathArgs = rmpv::ext::from_value(need_args("{path}")?)
+                    .map_err(|e| CallError::new(format!("{call} args: {e}")))?;
+                jail.stat(&a.path)
+            }
+            "fs/claim" => {
+                let a: ClaimArgs = rmpv::ext::from_value(need_args("{path, access?}")?)
+                    .map_err(|e| CallError::new(format!("{call} args: {e}")))?;
+                let asked = Access::parse(a.access.as_deref()).map_err(|other| {
+                    CallError::new(format!(
+                        "fs/claim: access is \"{ACCESS_READ}\", \"{ACCESS_WRITE}\" or \
+                         \"{ACCESS_READWRITE}\" (got '{other}')"
+                    ))
+                })?;
+                jail.claim(&a.path, asked)
+            }
             other => Err(CallError::new(format!(
-                "the fs connector answers 'fs/read', 'fs/write', 'fs/list' and 'fs/remove'; \
-                 '{other}' is none of them"
+                "the fs connector answers 'fs/read', 'fs/write', 'fs/list', 'fs/remove', \
+                 'fs/stat' and 'fs/claim'; '{other}' is none of them"
             ))),
         }
     }

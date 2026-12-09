@@ -55,9 +55,11 @@ pub struct Notice {
 }
 
 /// What a connector answers with. `Err` becomes `status = "error"` with the
-/// detail worded for the program to read; `denied` is never a connector's to
-/// say — the dispatcher decides it from the capability set, so a mock cannot
-/// diverge from a real backing on refusals.
+/// detail worded for the program to read. Whether a *call* is granted is
+/// never a connector's to say — the dispatcher decides it from the
+/// capability set, so a mock cannot diverge from a real backing on
+/// refusals. The one `denied` a connector does say is [`CallError::denied`]:
+/// the call was granted and the thing it names was not.
 pub type CallResult = Result<rmpv::Value, CallError>;
 
 /// Why a call failed, and which reply status says so.
@@ -80,6 +82,20 @@ impl CallError {
         CallError {
             detail: detail.into(),
             status: Status::Error,
+        }
+    }
+
+    /// The call is granted and what it names is not: a path outside every
+    /// place an `fs` wiring holds. `denied` rather than `error` because the
+    /// two ask different things of a program, and of the person reading
+    /// what it prints: an `error` says the thing was looked for and is not
+    /// there or would not open, and `denied` says nobody looked. A program
+    /// that cannot tell them apart reports a file it was never allowed to
+    /// see as missing.
+    pub fn denied(detail: impl Into<String>) -> Self {
+        CallError {
+            detail: detail.into(),
+            status: Status::Denied,
         }
     }
 
@@ -693,8 +709,10 @@ impl PendingCall {
     }
 
     /// Run the connector and shape its answer into the reply: `ok` with
-    /// the value, or `error` with the connector's own sentence. `denied`
-    /// was decided at routing and never comes from here.
+    /// the value, or `error` with the connector's own sentence. A call
+    /// outside the grants was `denied` at routing and never gets here; the
+    /// `denied` that does come from here is a connector's
+    /// [`CallError::denied`], about what the call named.
     ///
     /// The blob lane is closed here and nowhere else: a connector answering
     /// a column wraps it with `drt_hostcall::column`, and this is what
@@ -729,6 +747,7 @@ impl PendingCall {
             // timeout has to reach the guest as one.
             Err(e) => match e.status {
                 Status::Timeout => Reply::timed_out(tok, e.detail),
+                Status::Denied => Reply::denied(tok, e.detail),
                 _ => Reply::error(tok, e.detail),
             },
         }

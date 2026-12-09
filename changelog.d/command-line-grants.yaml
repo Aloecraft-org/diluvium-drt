@@ -1,0 +1,31 @@
+added:
+  - |
+    `-Gfsr <path>`, `-Gfsw <path>` and `-Gfsrw <path>` grant a program a
+    file or a directory from the command line: to read, to write, or
+    both. They are also spelled `-Gfsread`, `-Gfswrite` and
+    `-Gfsreadwrite`, take the path after a space or an `=`, and are given
+    once for each place. `drt run`, `drt <file>` and `drt repl` read
+    them; beside any other verb, and beside a config that wires `fs`
+    itself, they are refused. In `drt <file> [args]` they go before the
+    file, since everything after it is the program's.
+  - |
+    A program run with a command line (`drt <file> [args]`, or `drt run`
+    with words after `--`) may read its own program file, and may reach a
+    path the person typed as one of its arguments once it claims the
+    path with the new call `fs/claim {path, access}`. A path nobody typed
+    is not the program's to claim. A bare `drt run <program>` wires no
+    `fs`, as before.
+  - |
+    `fs/stat {path}` answers what is at a path: `exists`, `kind` (`file`
+    or `dir`), `size`, and `readable` and `writable`, which say what the
+    grant allows. It is the call `argcli`'s path checks make, with the
+    reply plain diluvium gives.
+changed:
+  - |
+    A path outside every place a command line granted is answered
+    `denied`, with "is outside what this program was granted", whether or
+    not anything is there. A connector may now answer `denied` about what
+    a call names (`CallError::denied`); until now only the dispatcher
+    said it, about the call itself. `fs` wired by a config to one
+    directory answers `fs/read`, `fs/write`, `fs/list` and `fs/remove` as
+    it did, `error` for a path that escapes included.

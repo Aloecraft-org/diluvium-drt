@@ -615,3 +615,54 @@ Learned:
 
 Next: `-Gfsr`, `-Gfsw`, `-Gfsrw` and a grant for a path typed as an
 argument, which need the fs connector to hold more than one place.
+
+## 2026-12-09 run: a command line grants places
+
+Plan: the owner asked for `-Gfsr`/`-Gfsread`, `-Gfsw`/`-Gfswrite` and
+`-Gfsrw`/`-Gfsreadwrite` (`-G` for grant, the rest of the scheme left
+open on purpose), for the program file a command names to be readable
+by it, and for a path typed as an argument to be granted by being
+typed. A path outside what was granted must say so and never read as
+missing. One step on claude/project-thread-30er42, into dev.
+
+Done:
+- `drt_connector_fs::PlacesScope`, a third thing an `fs` scope can be:
+  several places, each a file or a directory with `read`, `write` or
+  `readwrite`, and paths as typed (relative to where the command was
+  typed, or absolute). A path is checked by where it really is, through
+  symlinks, whether or not anything is there yet.
+- `fs/stat` and `fs/claim`, for places and for a directory scope. Under
+  places `fs/claim` takes in a path the person typed as a word, or as
+  the value stuck to a flag, and refuses any other.
+- `CallError::denied`: a connector may answer `denied` about what a call
+  names. A path in no place gets it, with "is outside what this program
+  was granted".
+- `cli::split_grants` takes `-G<grant> <path>` and `-G<grant>=<path>`
+  apart before clap reads the line, and stops at the program's words.
+  `cli::grant_command_line` wires `fs` to the places: each `-G`, the
+  program file for reading, the program's words as claimable.
+- `connectors/fs/tests/places.rs` (10) and `crates/drt/tests/grants.rs`
+  (9, the real binary).
+
+Learned:
+- clap reads a short flag's stuck-on value as its only value, so
+  `-Gfsr ./data` cannot be two values of `-G` without the line being
+  split first.
+- Wiring `fs` on every config-less run would have made `examples/01-hello`
+  read its own source where it teaches that nothing but `time` answers.
+  So the command line's `fs` is wired only when the line says something:
+  a `-G`, or words for the program (always by name, after `--` for
+  `run`), the same rule `arg` follows.
+- A directory scope still answers `error` for an escaping path in
+  `fs/read` and the other three calls, as `examples/02` and `04` and the
+  page tests print. Only its two new calls say `denied`.
+
+Open, for the owner:
+- A program can claim `readwrite` on any word typed to it; drt cannot
+  see the program's spec, so "read unless the spec says output" is the
+  program's word.
+- `drt start` and a profile run refuse `-G`. Whether a deployment
+  should take one is his to say.
+- `readable` and `writable` from `fs/stat` say what the grant allows,
+  not what the operating system would; `drt_platform::fs::Backend` has
+  no permission bits to ask.
