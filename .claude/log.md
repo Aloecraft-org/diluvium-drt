@@ -700,3 +700,17 @@ Learned:
 Open, for the owner:
 - `drt start` does not answer `exit`. What a deployment's status should
   be when one instance of several asks to end is his to say.
+
+Later the same run, from the pull request's `test` check:
+- `the_match_server_refuses_a_caller_outside_the_answerers_accept_range`
+  failed with "the server says what it serves". `free_port` in
+  `crates/drt/tests/p2p.rs` took a port the system picked for UDP and
+  handed it to a match server that binds TCP; another test was given the
+  same number and the server left with "Address already in use" on a
+  stderr the test never read. Reproduced by hand with the port held.
+- `free_port` now hands out ports from `PORTS` (20000 to 30000, below
+  every platform's ephemeral range), each one once per test process and
+  only if nothing holds it for TCP or UDP. A match server that leaves
+  without a line now fails with its stderr.
+- The other test files that probe with `bind(:0)` (jwks, kv, net,
+  tunnel, wireguard) are unchanged and can lose the same race.
