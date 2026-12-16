@@ -1173,10 +1173,10 @@ fn drive_run(
         config.root.budget,
         config.root.numeric,
     ) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(status) => ExitCode::from(status),
         Err(e) => {
             eprintln!("drt run: {e}");
-            ExitCode::FAILURE
+            ExitCode::from(run::EXIT_FAILED)
         }
     }
 }
@@ -1200,10 +1200,10 @@ fn drive_source(
         config.root.budget,
         config.root.numeric,
     ) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(status) => ExitCode::from(status),
         Err(e) => {
             eprintln!("drt run: {e}");
-            ExitCode::FAILURE
+            ExitCode::from(run::EXIT_FAILED)
         }
     }
 }

@@ -100,6 +100,26 @@ impl Pump {
         dispatcher: &Dispatcher,
         inst: &mut dyn Instance,
     ) -> usize {
+        self.pump_with(id, caps, dispatcher, inst, &mut |_| None)
+    }
+
+    /// [`Pump::pump`], with the driver given each request first. What
+    /// `own` answers is the reply and the dispatcher never sees the
+    /// request; `None` hands it on as [`Pump::pump`] would.
+    ///
+    /// For a call that is about the run and not about anything the run
+    /// reaches, which only the thing driving the instance can answer: the
+    /// one there is today is `exit` (`drt`'s `drive::Solo`). A connector
+    /// cannot end the program that called it, and the dispatcher does not
+    /// know there is a process to end.
+    pub fn pump_with(
+        &mut self,
+        id: InstanceId,
+        caps: &CapSet,
+        dispatcher: &Dispatcher,
+        inst: &mut dyn Instance,
+        own: &mut dyn FnMut(&[u8]) -> Option<Reply>,
+    ) -> usize {
         let (Some(calls), Some(replies)) = (inst.queue(CALLS), inst.queue(REPLIES)) else {
             return 0;
         };
@@ -108,6 +128,10 @@ impl Pump {
             let Ok(Some(raw)) = inst.pop(calls) else {
                 break;
             };
+            if let Some(reply) = own(&raw) {
+                landed += self.land(id, replies, inst, reply);
+                continue;
+            }
             match dispatcher.route_as(Caller::Node(id.0), caps, &raw) {
                 Routed::Answered(reply) => landed += self.land(id, replies, inst, reply),
                 Routed::Call(call) => {

@@ -464,8 +464,16 @@ impl Repl {
                 Some(Next::Sleep(wait))
             }
             Some(outcome) => {
-                if let Err(why) = outcome {
-                    let _ = writeln!(stdio::stderr(), ":run: {why}");
+                // The prompt has no status of its own to report a
+                // program's in, so one that is not zero is said.
+                match outcome {
+                    Ok(crate::run::EXIT_OK) => {}
+                    Ok(status) => {
+                        let _ = writeln!(stdio::stderr(), ":run: exit status {status}");
+                    }
+                    Err(why) => {
+                        let _ = writeln!(stdio::stderr(), ":run: {why}");
+                    }
                 }
                 self.running = None;
                 None

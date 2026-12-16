@@ -666,3 +666,51 @@ Open, for the owner:
 - `readable` and `writable` from `fs/stat` say what the grant allows,
   not what the operating system would; `drt_platform::fs::Backend` has
   no permission bits to ask.
+
+## 2026-12-16 run: a program sets its own exit status
+
+Plan: the owner said yes to drt letting a program set its exit status,
+so a usage error from `argcli` can be status 2 and not a traceback with
+status 1. One call, `exit {code}`, answered by the solo driver. One step
+on claude/project-thread-30er42, into dev. The diluvium side (`argcli`
+makes the call, plain `diluvium` answers it) is its own pull request
+there.
+
+Done:
+- `drive::EXIT` (`exit {code}`, `drive::EXIT_CODES` 0 to 255). `Solo`
+  answers it ahead of the dispatcher through `Pump::pump_with`, a hook
+  for calls a driver owns. The run ends as `Outcome::Status(code)`.
+- `run::run`, `run::run_source` and `run::drive` return the status, and
+  `drt run`, `drt <file>`, the REPL's `:run` and the page terminal use
+  it. Work a connector lost at teardown, and a budget run past, still
+  outrank the program's own status.
+- `crates/drt/tests/exit_status.rs` (7, the real binary).
+
+Learned:
+- The instance ABI has no exit value, and reading a status out of a
+  raised message (`exit status 2`) would have made an error string a
+  protocol. A call is the one channel a sealed program already has.
+- A connector cannot end its caller and the dispatcher is shared with
+  swarms, so the driver is the only place that can both answer the call
+  and stop the program.
+- The call is not gated. A ceiling would otherwise have to name
+  `host:exit` before a usage error could read as one, and ending is
+  nothing a program cannot already do by returning.
+
+Open, for the owner:
+- `drt start` does not answer `exit`. What a deployment's status should
+  be when one instance of several asks to end is his to say.
+
+Later the same run, from the pull request's `test` check:
+- `the_match_server_refuses_a_caller_outside_the_answerers_accept_range`
+  failed with "the server says what it serves". `free_port` in
+  `crates/drt/tests/p2p.rs` took a port the system picked for UDP and
+  handed it to a match server that binds TCP; another test was given the
+  same number and the server left with "Address already in use" on a
+  stderr the test never read. Reproduced by hand with the port held.
+- `free_port` now hands out ports from `PORTS` (20000 to 30000, below
+  every platform's ephemeral range), each one once per test process and
+  only if nothing holds it for TCP or UDP. A match server that leaves
+  without a line now fails with its stderr.
+- The other test files that probe with `bind(:0)` (jwks, kv, net,
+  tunnel, wireguard) are unchanged and can lose the same race.
