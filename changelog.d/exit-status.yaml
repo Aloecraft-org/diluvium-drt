@@ -1,0 +1,11 @@
+added:
+  - |
+    A program can end with an exit status of its own: the call
+    `exit {code}`, as in `host.call("exit", {code = 2})`, stops the
+    program there and makes `code` (0 to 255) the status of `drt run` and
+    `drt <file>`. It needs no grant. A code outside that range is
+    answered `error` and the program runs on. In the REPL, `:run` says a
+    status other than zero (`:run: exit status 2`) and the prompt comes
+    back; in a page terminal the status is the run's. A deployment under
+    `drt start` does not answer the call (not built): it is `denied`
+    there.
