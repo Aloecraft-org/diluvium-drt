@@ -618,10 +618,10 @@ impl Session {
                         // `settle` returns `None` only for a sleep.
                         _ => Step::Exit(1),
                     },
-                    Some(Ok(())) => Step::Exit(0),
+                    Some(Ok(status)) => Step::Exit(i32::from(status)),
                     Some(Err(why)) => {
                         say(Fd::Stderr, &format!("drt run: {why}\n"));
-                        Step::Exit(1)
+                        Step::Exit(i32::from(drt::run::EXIT_FAILED))
                     }
                 }
             }

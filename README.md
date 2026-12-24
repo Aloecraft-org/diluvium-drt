@@ -218,7 +218,12 @@ host.fs.read("note.txt")             -- raises on non-ok, with the refusal's own
 host.fs.try_read("note.txt")         -- value, status, detail — a denial is an answer
 host.call("sql/exec", {sql = "..."}) -- any connector by name
 host.try("sql/exec", {sql = "..."})  -- the same, without the raise
+host.call("exit", {code = 2})        -- end now, with this exit status (0 to 255)
 ```
+
+`exit` needs no grant. `drt run`, `drt <file>` and the REPL's `:run` answer
+it; a deployment under `drt start` does not (not built), and the call is
+`denied` there.
 
 **A program can be more than one file.** Every `.dlua` or `.lua` beside the
 entry is a module, and `require("text.case")` is `text/case.dlua` in the

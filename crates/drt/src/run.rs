@@ -9,6 +9,15 @@
 //! The loop itself is [`crate::drive::Solo`]'s; this file is the native
 //! host around it — the one that may sleep — and the wording of what a
 //! stuck program is told.
+//!
+//! ## surface block
+//!
+//! - Entry points: [`run`] and [`run_source`], a program to its exit
+//!   status; [`prepare`] and [`prepare_source`], the same program loaded
+//!   for a host that ticks it itself; [`settle`], what a tick means for
+//!   the run; [`finish`], what the connectors say at teardown;
+//!   [`arg_statement`], a command line as the program's `arg`.
+//! - Configurable values: [`EXIT_OK`] and [`EXIT_FAILED`].
 
 use std::path::Path;
 use std::sync::Arc;
@@ -23,6 +32,14 @@ use crate::drive::{Next, Outcome, Solo};
 /// message: the failure needs more explanation than an error line can carry
 /// and the explanation is not this file's to hold.
 const BUDGET_ESCAPE_DOC: &str = "doc/Ask-0.5.0-Reply.md \u{a7}1.2";
+
+/// The exit status of a run that ended with nothing to say for itself.
+pub const EXIT_OK: u8 = 0;
+
+/// The exit status of a run `drt` has a sentence about: the program raised,
+/// stuck, escaped its budget, or a connector lost work at teardown. A
+/// program that wants another status asks for it (`drive::EXIT`).
+pub const EXIT_FAILED: u8 = 1;
 
 /// A program's command line as the statement that defines `arg`, Lua's own
 /// shape for it: the words at `1..n` and the program's name at `0`.
@@ -143,13 +160,20 @@ pub fn prepare_source(
 }
 
 /// What a tick's answer means for the run: `None` while the host should
-/// sleep and tick again, `Some` when the run is over — cleanly, or with
-/// the sentence `drt run` says for it. The wording lives here so a
-/// terminal in a page says what a shell says.
-pub fn settle(next: &Next, dispatcher: &Dispatcher) -> Option<Result<(), String>> {
+/// sleep and tick again, `Some` when the run is over — with the exit
+/// status the process reports for it, or with the sentence `drt run` says
+/// and [`EXIT_FAILED`]. The wording lives here so a terminal in a page
+/// says what a shell says.
+///
+/// The status is zero for a program that ran to its end, and what it
+/// asked for when it asked (`drive::EXIT`). Work a connector lost at
+/// teardown outranks either: a run that lost a transaction is not
+/// reported in the program's own words.
+pub fn settle(next: &Next, dispatcher: &Dispatcher) -> Option<Result<u8, String>> {
     Some(match next {
         Next::Sleep(_) => return None,
-        Next::Done(Outcome::Exited) => finish(dispatcher),
+        Next::Done(Outcome::Exited) => finish(dispatcher).map(|()| EXIT_OK),
+        Next::Done(Outcome::Status(code)) => finish(dispatcher).map(|()| *code),
         Next::Done(Outcome::Exceeded) => Err(format!(
             "the program exhausted its instruction budget and then \
              continued: the budget was caught as an ordinary error and \
@@ -181,7 +205,7 @@ pub fn run(
     caps: Vec<Grant>,
     budget: drt_config::Budget,
     numeric: drt_config::Numeric,
-) -> Result<(), String> {
+) -> Result<u8, String> {
     let prepared = prepare(program, args, dispatcher.clone(), caps, budget, numeric);
     drive(prepared, dispatcher)
 }
@@ -195,7 +219,7 @@ pub fn run_source(
     caps: Vec<Grant>,
     budget: drt_config::Budget,
     numeric: drt_config::Numeric,
-) -> Result<(), String> {
+) -> Result<u8, String> {
     let prepared = prepare_source(
         source,
         name,
@@ -209,7 +233,7 @@ pub fn run_source(
 }
 
 /// The loop, shared by both, so a command and a file are driven identically.
-fn drive(prepared: Result<Solo, String>, dispatcher: Arc<Dispatcher>) -> Result<(), String> {
+fn drive(prepared: Result<Solo, String>, dispatcher: Arc<Dispatcher>) -> Result<u8, String> {
     // The same reactor `start` enters, for the same reason (src/runtime.rs):
     // `drt run`'s one instance is stalled by its own slow call either way,
     // but the call parks rather than blocks, so a deadline it carries is

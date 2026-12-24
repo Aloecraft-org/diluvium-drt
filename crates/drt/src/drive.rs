@@ -21,12 +21,15 @@
 //!   `drt repl`'s. The deployment's driver is `start::DeployDriver`, beside
 //!   the swarm it drives.
 //! - [`POLL_TICK`]: the sleep while a connector's answer is in flight.
+//! - [`EXIT`]: the one call a solo driver answers itself, `exit {code}`,
+//!   and [`EXIT_CODES`], the statuses it takes.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use drt_caps::CapSet;
 use drt_connector::Dispatcher;
+use drt_hostcall::{Reply, Request};
 use drt_platform::clock::Instant;
 use drt_swarm::engine::{
     Engine, EngineError, Instance, LoadSpec, PushOutcome, QueueHandle, QueueStatus, Step, WaitSet,
@@ -42,6 +45,26 @@ pub const POLL_TICK: Duration = Duration::from_millis(1);
 
 /// The one instance a solo driver has, as the pump names it.
 const SOLO: InstanceId = InstanceId(1);
+
+/// The call that ends the program with an exit status: `exit {code}`.
+///
+/// Answered by [`Solo`] and by nothing else, ahead of the dispatcher, so
+/// it needs no grant. Ending is not reaching: a program can already end
+/// itself by returning or by raising, and what it adds here is one byte
+/// for whoever ran it. A ceiling that had to name `host:exit` before a
+/// usage error could read as one is a grant nobody would think to write.
+///
+/// A deployment (`drt start`) does not answer it: not built. There the
+/// call falls through to the dispatcher and is `denied` like any call no
+/// connector is wired for.
+pub const EXIT: &str = "exit";
+
+/// The statuses [`EXIT`] takes: what a process can report on every
+/// platform drt runs on.
+pub const EXIT_CODES: std::ops::RangeInclusive<u64> = 0..=255;
+
+/// What a request queued behind an [`EXIT`] is told.
+const ENDED: &str = "the program asked to end";
 
 /// What the host does next.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +90,10 @@ pub enum Next {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Exited,
+    /// The program asked to end, with this exit status ([`EXIT`]). Zero
+    /// is a status too: the program stopped where it asked, not where
+    /// its last line was.
+    Status(u8),
     /// Finished, but the budget was caught as an ordinary error and stopped
     /// being enforced on the way (`src/dv.c:219` at the pin): the program
     /// ran past its bound. `drt run` refuses to exit zero for it.
@@ -90,6 +117,9 @@ pub struct Solo {
     dispatcher: Arc<Dispatcher>,
     pump: Pump,
     state: State,
+    /// The status the program asked to end with, from the pump that drained
+    /// the request until the tick that acts on it.
+    asked: Option<u8>,
 }
 
 impl Solo {
@@ -107,6 +137,7 @@ impl Solo {
             dispatcher,
             pump: Pump::new(),
             state: State::Fresh,
+            asked: None,
         })
     }
 
@@ -133,6 +164,16 @@ impl Solo {
                 State::Parked { wait, deadline } => {
                     let (wait, deadline) = (*wait, *deadline);
                     self.pump();
+                    // Before anything can resume it: a program that asked
+                    // to end runs no further, whatever else is ready.
+                    if let Some(code) = self.asked {
+                        self.state = State::Done(if self.inst.exceeded() {
+                            Outcome::Exceeded
+                        } else {
+                            Outcome::Status(code)
+                        });
+                        continue;
+                    }
                     if let Some(fired) = self.ready(&wait) {
                         let step = self.inst.resume(fired);
                         self.settle(step);
@@ -196,8 +237,14 @@ impl Solo {
 
     fn pump(&mut self) {
         self.pump.poll();
-        self.pump
-            .pump(SOLO, &self.caps, &self.dispatcher, &mut *self.inst);
+        let asked = &mut self.asked;
+        self.pump.pump_with(
+            SOLO,
+            &self.caps,
+            &self.dispatcher,
+            &mut *self.inst,
+            &mut |raw| exit_asked(raw, asked),
+        );
     }
 
     fn settle(&mut self, step: Result<Step, EngineError>) {
@@ -238,4 +285,46 @@ impl Solo {
             .copied()
             .find(|&q| self.inst.queue_info(q).map(ready).unwrap_or(false))
     }
+}
+
+/// The reply to an [`EXIT`] request, with its status put in `asked`; `None`
+/// for any other request, and for bytes that are no request, which the
+/// dispatcher answers as it always has. Once a status is in `asked`, every
+/// later request is refused here.
+///
+/// A status outside [`EXIT_CODES`], or none, is an `error` and the program
+/// runs on: ending it with a status it did not ask for would be worse than
+/// not ending it.
+fn exit_asked(raw: &[u8], asked: &mut Option<u8>) -> Option<Reply> {
+    let request: Request = drt_hostcall::from_bytes(raw).ok()?;
+    if asked.is_some() {
+        // Queued behind the request that ended the program: nothing the
+        // program asked for after that reaches a connector.
+        return Some(Reply::error(request.tok, ENDED));
+    }
+    if request.call != EXIT {
+        return None;
+    }
+    let code = request
+        .args
+        .as_ref()
+        .and_then(|args| args.as_map())
+        .and_then(|map| map.iter().find(|(key, _)| key.as_str() == Some("code")))
+        .and_then(|(_, code)| code.as_u64())
+        .filter(|code| EXIT_CODES.contains(code))
+        .and_then(|code| u8::try_from(code).ok());
+    Some(match code {
+        Some(code) => {
+            *asked = Some(code);
+            Reply::ok(request.tok, rmpv::Value::Nil)
+        }
+        None => Reply::error(
+            request.tok,
+            format!(
+                "exit takes {{code}}, a whole number from {} to {}",
+                EXIT_CODES.start(),
+                EXIT_CODES.end()
+            ),
+        ),
+    })
 }

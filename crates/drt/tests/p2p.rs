@@ -7,7 +7,8 @@
 //! ## surface block
 //!
 //! - Entry points: the `#[test]`s below.
-//! - Configurable: [`WAIT`], how long any one step may take.
+//! - Configurable: [`WAIT`], how long any one step may take; [`PORTS`],
+//!   where [`free_port`] finds a port for a subprocess to bind.
 //! - Fan-out: [`Listening`] is the serving peer, a `drt p2p --listen`
 //!   subprocess; [`Room`] is `examples/30-signaling-room`, the signalling
 //!   server a parked peer answers at; [`echo`] is its target;
@@ -16,12 +17,18 @@
 #![cfg(feature = "p2p")]
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(20);
+
+/// Where [`free_port`] looks. Below every platform's ephemeral range
+/// (Linux starts at 32768, macOS and Windows at 49152), so between the
+/// probe and the subprocess binding the port, nothing that asks the system
+/// for one (a `bind` to port 0, an outgoing connection) can be handed it.
+const PORTS: std::ops::Range<u16> = 20000..30000;
 
 /// Each process gets a home of its own: a listening peer keeps its identity
 /// under `~/.drt/p2p`, and two starting at once must not race for one file.
@@ -101,12 +108,30 @@ fn tagged(tag: &'static str) -> u16 {
     port
 }
 
+/// A port for a subprocess to bind: one no other test in this binary was
+/// given, and that nothing holds for TCP or for UDP, since a peer listens
+/// on UDP and the match server, a signal port and a mapped port on TCP.
+///
+/// A port the system picked (`bind` to port 0, then dropped) is not that:
+/// it is free for the one protocol probed, and the system hands the same
+/// number to the next test that asks. The match server then found its port
+/// taken, said so on stderr and left, and the test failed without a word
+/// of why.
 fn free_port() -> u16 {
-    std::net::UdpSocket::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let span = u32::from(PORTS.end - PORTS.start);
+    // Two test processes at once start in different places.
+    let first = std::process::id() % span;
+    for _ in 0..span {
+        let step = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let port = PORTS.start + u16::try_from((first + step) % span).unwrap();
+        if TcpListener::bind(("0.0.0.0", port)).is_ok()
+            && UdpSocket::bind(("0.0.0.0", port)).is_ok()
+        {
+            return port;
+        }
+    }
+    panic!("nothing in {PORTS:?} is free");
 }
 
 /// A `drt p2p --listen` process, read until it has printed its record.
@@ -572,7 +597,13 @@ impl Match {
             .spawn()
             .unwrap();
         let mut out = BufReader::new(child.stdout.take().unwrap()).lines();
-        let line = out.next().expect("the server says what it serves").unwrap();
+        let Some(line) = out.next() else {
+            // It left without a line: its stderr is the reason.
+            let mut why = String::new();
+            let _ = child.stderr.take().unwrap().read_to_string(&mut why);
+            panic!("the match server on port {port} said nothing and left: {why}");
+        };
+        let line = line.unwrap();
         assert!(line.contains("admission is by token"), "{line}");
         std::thread::spawn(move || for _ in out {});
         let stderr = child.stderr.take().unwrap();
