@@ -1,0 +1,29 @@
+[package]
+name = "drt-plugin-nats"
+description = "The nats family as a plugin: NATS connections for a program, in a process of its own"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The plugin's side of the channel, and the driver that serves a connector
+# over it. Everything this crate adds to the connector is in those two.
+drt-plugin = { workspace = true }
+# The family itself. Not a line of it is repeated here.
+drt-connector-nats = { workspace = true }
+drt-connector = { workspace = true }
+drt-caps = { workspace = true }
+# `Echo`: the scope's secret is resolved in this process.
+drt-config = { workspace = true }
+
+[[bin]]
+name = "drt-plugin-nats"
+path = "src/main.rs"
+
+[dev-dependencies]
+# The host's side, driven by hand: a manifest, a `PluginConnector`, calls.
+pollster = "0.4"
+rmpv = { workspace = true }
+serde_json = "1"
+tempfile = "3"

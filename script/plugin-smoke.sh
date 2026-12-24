@@ -28,6 +28,7 @@ set -eu
 families() {
     cat <<'EOF'
 aloelite call
+nats call
 webauthn call
 xmpp manifest a call needs an XMPP server, which plugins/xmpp's own tests start
 EOF
@@ -47,6 +48,23 @@ print("read", host.call("aloelite/read_all", { mount = m, path = "/one.txt" }))
 host.call("aloelite/unmount", { mount = m })
 EOF
     printf 'read\tfirst\n' > expected.txt
+}
+
+# The plugin is the server too: the scope lets the program start one on a
+# port the system picks, and the program talks to itself through it.
+fixture_nats() {
+    echo '{ "serve": "127.0.0.1:0", "publish": ["smoke.*"], "subscribe": ["smoke.*"] }' > scope.json
+    cat > app.dlua <<'EOF'
+local server = host.call("nats/serve", {})
+local c = host.call("nats/connect", {})
+host.call("nats/subscribe", { handle = c.handle, subject = "smoke.*" })
+host.call("nats/publish", { handle = c.handle, subject = "smoke.one", data = "first" })
+local got = host.call("nats/recv", { handle = c.handle })
+print("recv", got.events[1].subject, got.events[1].data)
+host.call("nats/close", { handle = c.handle })
+host.call("nats/close", { handle = server.handle })
+EOF
+    printf 'recv\tsmoke.one\tfirst\n' > expected.txt
 }
 
 fixture_webauthn() {

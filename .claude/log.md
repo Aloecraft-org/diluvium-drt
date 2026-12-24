@@ -666,3 +666,42 @@ Open, for the owner:
 - `readable` and `writable` from `fs/stat` say what the grant allows,
   not what the operating system would; `drt_platform::fs::Backend` has
   no permission bits to ask.
+
+## 2026-12-24 nats plugin (thread, branch claude/project-thread-ewy6ko)
+
+Plan: the owner asked for NATS in DRT as a plugin, client and server.
+(1) a client in `nats-server-rs` over its parser (that repo's PR #2);
+(2) `connectors/nats`, the family as a `Connector`, and `plugins/nats`,
+which serves it; (3) `nats/serve`, the server inside the plugin. One
+pull request into `dev` for (2) and (3): the session has one branch.
+
+Done:
+- `connectors/nats`: `nats/serve`, `connect`, `publish`, `subscribe`,
+  `unsubscribe`, `request`, `recv`, `close`. Scope `{url?, serve?,
+  token? | user?, password?, publish, subscribe}`. Not wired into `drt`:
+  no feature, no capability name, nothing in `crates/drt`. It reaches a
+  program only as the plugin.
+- `plugins/nats` (`drt-plugin-nats`), a line and a fixture in
+  `script/plugin-smoke.sh`, `changelog.d/plugin-nats.yaml`.
+- Tests: `connectors/nats/tests/against_a_server.rs` (8, a real
+  `nats-server-rs` in the test process), `plugins/nats/tests/
+  through_the_channel.rs` (3, one under a real `drt`).
+
+Learned:
+- The client's futures need a tokio reactor and `drt run` polls calls
+  with none, so every call that touches the client is spawned on the
+  connector's own runtime and its `JoinHandle` awaited. `recv` alone is
+  polled, as `ws` and `xmpp` do it.
+- A responder scoped to the subjects it serves could not answer: the
+  reply subject is the requester's inbox. So a reply subject handed out
+  by `recv` is good for one publish, NATS's `allow_responses`.
+- One plugin process per node means a second instance cannot see the
+  first one's server: it needs `url`. Only the instance that called
+  `serve` connects without one.
+
+Open, for the owner:
+- The client has no TLS, so `url` is loopback only, as `ws://` is. A
+  NATS on another machine needs TLS in `nats-server-rs`'s client first,
+  or a `drt p2p` forward.
+- `nats-server-rs` is pinned by commit (b6f6af2, its PR #2). The pin
+  should move to a tag once that repo has one.
