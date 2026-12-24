@@ -623,6 +623,10 @@
           "format": "uint",
           "minimum": 0
         },
+        "cloudflare": {
+          "description": "`--cloudflare`: with `park`, answer a caller's request for a\nCloudflare quick tunnel to the forward (the `cloudflare` plugin);\nwith `peer`, ask for one. Absent, false: no tunnel is offered or\nasked for.",
+          "type": "boolean"
+        },
         "extra_roots": {
           "description": "`--extra-root`: PEM files trusted beside the public roots.",
           "type": "array",

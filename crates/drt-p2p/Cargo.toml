@@ -31,8 +31,14 @@ futures-util = { version = "0.3", default-features = false, optional = true }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "io-std", "io-util", "net", "sync", "time", "macros"], optional = true }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
 
+# `--cloudflare` on a park: the cloudflare plugin, called through the
+# plugin channel as a deployment calls it (src/p2p/cloudflare.rs).
+drt-plugin = { workspace = true, optional = true }
+drt-connector = { workspace = true, optional = true }
+
 [dev-dependencies]
 tempfile = "3"
+async-trait = { workspace = true }
 
 [features]
 # Named as `drt`'s are, and `drt`'s forward to these.
@@ -46,3 +52,6 @@ p2p = ["tunnel", "dep:drt-rtc", "dep:drt-sshd", "dep:base64"]
 # A failed call measures the NAT to say why (src/p2p/call.rs). Without it
 # the note says the build cannot measure.
 stun = ["drt-net/stun"]
+# `--cloudflare` on a park (src/p2p/cloudflare.rs): `drt`'s `plugins` turns
+# it on. Without it a park refuses the flag and a caller can still ask.
+cloudflare = ["dep:drt-plugin", "dep:drt-connector"]

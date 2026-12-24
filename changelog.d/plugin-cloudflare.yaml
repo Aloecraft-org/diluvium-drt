@@ -1,0 +1,17 @@
+added:
+  - |
+    A `cloudflare` plugin, `drt-plugin-cloudflare` (`plugins/cloudflare`):
+    Cloudflare quick tunnels to a local port, with no `cloudflared`.
+    `cloudflare/open {port}` answers an `https://….trycloudflare.com`
+    URL; `status`, `close` and `list` manage what is open. The ports it may
+    publish are its scope, so a deployment states them and a program
+    cannot. HTTP and WebSocket only, and anyone with the URL reaches the
+    port.
+  - |
+    `drt p2p --cloudflare`. On a `--park` with a
+    `--forward 127.0.0.1:<port>`, a caller may ask for a Cloudflare tunnel
+    to that port, and the parked side opens one through the plugin and
+    answers with its URL. With a peer, `drt p2p <peer> --cloudflare` asks
+    for one and prints the URL. No tunnel is opened until one is asked for,
+    nothing falls back to one, and one unused for 15 minutes is closed.
+    `commands.p2p.cloudflare` is the config key.

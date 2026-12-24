@@ -1127,6 +1127,12 @@ pub struct P2pConfig {
     /// parked at, or `drt://<server>/v1/<glob>`. Absent, no one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pair: Option<String>,
+    /// `--cloudflare`: with `park`, answer a caller's request for a
+    /// Cloudflare quick tunnel to the forward (the `cloudflare` plugin);
+    /// with `peer`, ask for one. Absent, false: no tunnel is offered or
+    /// asked for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cloudflare: bool,
     /// `--forward`, repeatable: what a serving peer serves (`doc/P2P.md`
     /// §5). A list of `host:port` or `scheme://host:port` targets, of which
     /// a caller names one (`-p <local>:<host:port>`, a page's `to=`); one

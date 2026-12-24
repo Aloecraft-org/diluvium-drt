@@ -156,6 +156,8 @@ Named rather than omitted, so you are not left looking for them.
   server that asks for no token.
 - **Passkeys.** `plugins/webauthn` is a plugin like `42`'s, and its
   ceremonies want a browser's authenticator on the other end.
+- **Cloudflare tunnels.** `plugins/cloudflare` and `drt p2p --cloudflare`
+  (`doc/doc_old/P2P.md` §2.2) want Cloudflare on the other end.
 - **`drt repl`** has a line editor (history, arrows, Tab on guest names) and
   is the subject of no example, because every example is a program.
 - **`drt ps`** asks a deployment running under `drt start` with an `ssh`
