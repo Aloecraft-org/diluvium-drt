@@ -28,6 +28,7 @@
 //!   one forward out).
 
 pub mod call;
+pub mod cloudflare;
 pub mod http;
 pub mod listen_ws;
 pub mod park;
@@ -121,6 +122,15 @@ pub struct Args {
     /// is told so.
     #[arg(long, value_name = "ALLOW")]
     pub pair: Option<String>,
+    /// With --park: a caller may ask for a Cloudflare quick tunnel to the
+    /// --forward (127.0.0.1:<port>, HTTP or WebSocket), and is answered with
+    /// its https://….trycloudflare.com URL, by the plugin wired as
+    /// `plugins.cloudflare`. With a peer: ask it for one, print the URL and
+    /// exit. Cloudflare carries every byte, and anyone with the URL reaches
+    /// the port: a token or --accept limits who may ask for the URL, not
+    /// who may use it.
+    #[arg(long)]
+    pub cloudflare: bool,
     /// What --listen or --park serves: host:port for one target;
     /// ssh://host:port for one target as the named service ssh; a host
     /// with -P or -A for its ports; drt://… for another DRT peer; - for
@@ -225,6 +235,8 @@ pub struct CallRole {
     /// The command after `--`: run once the ports are bound, and its exit
     /// ends the call. Empty for none.
     pub command: Vec<String>,
+    /// `--cloudflare`: ask for a tunnel's URL instead of a session.
+    pub cloudflare: bool,
 }
 
 #[derive(Debug)]
@@ -234,6 +246,9 @@ pub struct ParkRole {
     pub accept: Vec<Cidr>,
     /// Whom the server may tell this side to call; `None` declines all.
     pub pair: Option<park::PairRule>,
+    /// `--cloudflare`: answer a tunnel request with a Cloudflare quick
+    /// tunnel to the forward.
+    pub cloudflare: bool,
     pub headers: Vec<(String, String)>,
     /// `--token-file`: the token, read again before every request.
     pub token_file: Option<PathBuf>,
@@ -414,6 +429,11 @@ pub fn resolve_with(
         Some((flags.accept.clone(), From::Flag))
     };
     let pair = pick(flags.pair.as_ref(), f.pair.as_ref());
+    let cloudflare = if flags.cloudflare {
+        Some((true, From::Flag))
+    } else {
+        f.cloudflare.then_some((true, From::File))
+    };
     let forward = if flags.forward.is_empty() {
         f.forward.as_ref().map(|t| (t.entries(), From::File))
     } else {
@@ -508,6 +528,7 @@ pub fn resolve_with(
     let role = match (peer, park, listen, matching) {
         (None, None, None, None) if listen_ws.is_some() => {
             serving_only("a listen-ws")?;
+            belongs("cloudflare", "a call or a park", cloudflare.map(|(_, s)| s))?;
             belongs("accept", "a park", accept.as_ref().map(|(_, s)| *s))?;
             belongs("pair", "a park", from(&pair))?;
             belongs("signal", "a listen", signal.as_ref().map(|(_, s)| *s))?;
@@ -611,6 +632,27 @@ pub fn resolve_with(
                 return Err("--relay and --fallback are one choice: always through the peer, or only when nothing is direct".into());
             }
             command_needs_a_port(&flags.command, &maps)?;
+            if let Some((_, from)) = cloudflare {
+                let asks = spelled("cloudflare", from);
+                if !matches!(peer.how, peer::How::Signal { .. }) {
+                    return Err(format!(
+                        "{asks} asks a parked peer through its signalling server: \
+                         drt://host[:port]/v1/<name>"
+                    ));
+                }
+                if !maps.is_empty()
+                    || relay.is_some()
+                    || fallback.is_some()
+                    || fingerprint.is_some()
+                    || peer.service.is_some()
+                {
+                    return Err(format!(
+                        "{asks} asks for a URL and opens no session, so a drt+<service>:// \
+                         peer, -p, --relay, --fallback, --fingerprint and a command have \
+                         nothing to act on"
+                    ));
+                }
+            }
             Role::Call(CallRole {
                 peer,
                 destination,
@@ -625,6 +667,7 @@ pub fn resolve_with(
                 relay,
                 fallback,
                 command: flags.command.clone(),
+                cloudflare: cloudflare.is_some(),
             })
         }
         (None, None, None, None) if relay.is_some() => {
@@ -632,6 +675,7 @@ pub fn resolve_with(
             // no positional.
             belongs("fallback", "a call to a peer", from(&fallback))?;
             belongs("token_file", "a park", from_path(&token_file))?;
+            belongs("cloudflare", "a call to a peer", cloudflare.map(|(_, s)| s))?;
             let (relay, _) = relay.expect("checked");
             let relay = Peer::parse(&relay).map_err(|e| format!("--relay {e}"))?;
             if !matches!(relay.how, peer::How::Ws(_)) {
@@ -658,6 +702,7 @@ pub fn resolve_with(
                 relay: Some(relay),
                 fallback: None,
                 command: flags.command.clone(),
+                cloudflare: false,
             })
         }
         (None, Some((park, _)), None, None) => {
@@ -709,6 +754,7 @@ pub fn resolve_with(
                 forward,
                 accept,
                 pair,
+                cloudflare: cloudflare.is_some(),
                 settings: settings(&stun, &headers),
                 headers,
                 token_file: token_file.map(|(p, _)| p),
@@ -717,6 +763,7 @@ pub fn resolve_with(
         }
         (None, None, Some((port, _)), None) => {
             serving_only("a listen")?;
+            belongs("cloudflare", "a call or a park", cloudflare.map(|(_, s)| s))?;
             belongs("accept", "a park", accept.as_ref().map(|(_, s)| *s))?;
             belongs("pair", "a park", from(&pair))?;
             belongs("capacity", "a match", capacity.as_ref().map(|(_, s)| *s))?;
@@ -752,6 +799,7 @@ pub fn resolve_with(
         }
         (None, None, None, Some((port, _))) => {
             serving_only("a match")?;
+            belongs("cloudflare", "a call or a park", cloudflare.map(|(_, s)| s))?;
             belongs("accept", "a park", accept.as_ref().map(|(_, s)| *s))?;
             belongs("pair", "a park", from(&pair))?;
             belongs("signal", "a listen", signal.as_ref().map(|(_, s)| *s))?;
@@ -1463,6 +1511,39 @@ mod tests {
                 e.contains("`commands.p2p`") && e.contains("keep one"),
                 "{e}"
             );
+        }
+    }
+
+    #[test]
+    fn cloudflare_is_a_parks_or_a_calls_and_opens_no_session() {
+        let args = |peer: Option<&str>, park: Option<&str>| Args {
+            peer: peer.map(str::to_string),
+            park: park.map(str::to_string),
+            cloudflare: true,
+            ..Args::default()
+        };
+        let none = cfg("{}");
+        let at = Some("drt://s.example/v1/a");
+        assert!(matches!(role(&none, args(at, None)), Ok(Role::Call(c)) if c.cloudflare));
+        assert!(matches!(role(&none, args(None, at)), Ok(Role::Park(p)) if p.cloudflare));
+        let file = cfg(r#"{"commands":{"p2p":{"park":"drt://s.example/v1/a","cloudflare":true}}}"#);
+        assert!(matches!(role(&file, Args::default()), Ok(Role::Park(p)) if p.cloudflare));
+        for refused in [
+            Args {
+                ports: vec!["8080".into()],
+                ..args(at, None)
+            },
+            Args {
+                relay: Some("drt://r.example/v1/r".into()),
+                ..args(at, None)
+            },
+            Args {
+                listen: Some(5000),
+                ..args(None, None)
+            },
+        ] {
+            let e = role(&none, refused).unwrap_err();
+            assert!(e.contains("`--cloudflare`"), "{e}");
         }
     }
 

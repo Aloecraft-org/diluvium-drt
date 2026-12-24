@@ -18,13 +18,18 @@
 //! refusal (401, 403) is waited out for a new file rather than ending the
 //! park.
 //!
+//! A tunnel (`--cloudflare`, `p2p/cloudflare.rs`): a call whose body asks
+//! for one is answered with the URL of a Cloudflare quick tunnel to the
+//! forward, by the cloudflare plugin, and opens no session.
+//!
 //! ## surface block
 //!
 //! - Entry points: [`run`], the role carried out; [`follow_pair`], one
 //!   `pair` entry carried out; [`Auth::new`], the headers a park presents.
 //! - Configurable: [`POLL`], [`BACKOFF_MAX`], [`ACCEPT_HEADER`],
 //!   [`PAIR_CONNECT`], [`PAIR_MARGIN`].
-//! - Fan-out: the match on [`How`] in `run`; what the WebSocket park can
+//! - Fan-out: the match on [`How`] in `run`; a call's body, a record or a
+//!   tunnel request (`answer_tunnel`); what the WebSocket park can
 //!   carry, in [`ws_sink`]; the two forms of [`PairRule`]; the four
 //!   [`Outcome`]s.
 
@@ -167,6 +172,11 @@ pub async fn run(
     roots: &[CertificateDer<'static>],
 ) -> Result<(), String> {
     match &role.signalling.how {
+        How::Ws(_) if role.cloudflare => Err(
+            "--cloudflare answers a caller's request through a signalling server, and a wss:// \
+             park answers none; park at a drt:// server"
+                .into(),
+        ),
         How::Ws(_) if role.token_file.is_some() => Err(
             "--token-file is read before each request, and a wss:// park makes one, holding \
              its leg; give the token as -H auth=<token>, or park at a drt:// server"
@@ -216,6 +226,14 @@ async fn park_signal(
         role.forward.describe()
     );
     let serving = std::sync::Arc::new(serving);
+    let offer = tunnel_offer(role, config)?;
+    if let Some(offer) = &offer {
+        eprintln!(
+            "drt p2p: a caller may ask for a Cloudflare tunnel to 127.0.0.1:{}",
+            offer.port()
+        );
+        sweep(offer.clone());
+    }
     let pairing = std::sync::Arc::new(Pairing {
         signalling: role.signalling.clone(),
         auth: auth.clone(),
@@ -288,6 +306,21 @@ async fn park_signal(
                     else {
                         continue;
                     };
+                    // A tunnel asked for, not a session: answered on its
+                    // own task, since opening one takes seconds.
+                    if super::cloudflare::is_request(record) {
+                        let answer = role.signalling.url(&format!("/calls/{id}/answer"));
+                        let (offer, headers, roots, id) = (
+                            offer.clone(),
+                            headers.clone(),
+                            roots.to_vec(),
+                            id.to_string(),
+                        );
+                        tokio::spawn(async move {
+                            answer_tunnel(&id, &answer, offer.as_deref(), &headers, &roots).await
+                        });
+                        continue;
+                    }
                     serving.sender.send(Command::Open {
                         peer: id.to_string(),
                         rtc: record.to_string(),
@@ -352,6 +385,98 @@ async fn park_signal(
             _ = tokio::time::sleep(POLL) => {}
             _ = wake.recv() => {}
         }
+    }
+}
+
+// depth: a Cloudflare tunnel asked for (`--cloudflare`, p2p/cloudflare.rs)
+
+#[cfg(feature = "cloudflare")]
+type Offer = super::cloudflare::Offer;
+/// A build without the plugin channel has nothing to offer with.
+#[cfg(not(feature = "cloudflare"))]
+#[derive(Debug)]
+pub struct Offer;
+
+#[cfg(not(feature = "cloudflare"))]
+impl Offer {
+    fn port(&self) -> u16 {
+        0
+    }
+    async fn url(&self) -> Result<String, String> {
+        Err("this build has no plugin channel".into())
+    }
+}
+
+#[cfg(feature = "cloudflare")]
+fn tunnel_offer(
+    role: &ParkRole,
+    config: &RootConfig,
+) -> Result<Option<std::sync::Arc<Offer>>, String> {
+    if !role.cloudflare {
+        return Ok(None);
+    }
+    let port = super::cloudflare::port_of(&role.forward)?;
+    Offer::new(config, port).map(|o| Some(std::sync::Arc::new(o)))
+}
+
+#[cfg(not(feature = "cloudflare"))]
+fn tunnel_offer(
+    role: &ParkRole,
+    _config: &RootConfig,
+) -> Result<Option<std::sync::Arc<Offer>>, String> {
+    if role.cloudflare {
+        return Err(
+            "--cloudflare runs the cloudflare plugin, and this build has no plugin channel \
+             (it needs the `plugins` feature, which `full` carries)"
+                .into(),
+        );
+    }
+    Ok(None)
+}
+
+#[cfg(feature = "cloudflare")]
+fn sweep(offer: std::sync::Arc<Offer>) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(super::cloudflare::SWEEP).await;
+            offer.sweep().await;
+        }
+    });
+}
+
+#[cfg(not(feature = "cloudflare"))]
+fn sweep(_offer: std::sync::Arc<Offer>) {}
+
+/// Answer one tunnel request: the URL when this park offers one, and a
+/// refusal that says so when it does not.
+async fn answer_tunnel(
+    id: &str,
+    answer: &str,
+    offer: Option<&Offer>,
+    headers: &[(String, String)],
+    roots: &[CertificateDer<'static>],
+) {
+    use super::cloudflare;
+    let body = match offer {
+        None => cloudflare::refusal("this peer was not parked with --cloudflare"),
+        Some(offer) => match offer.url().await {
+            Ok(url) => cloudflare::answer(&url),
+            Err(why) => {
+                eprintln!("drt p2p: {id}: no tunnel: {why}");
+                cloudflare::refusal(&why)
+            }
+        },
+    };
+    match http::request("POST", answer, headers, Some(&body), roots).await {
+        Ok(r) if r.status == 204 || r.status == 200 => {
+            eprintln!("drt p2p: answered {id} (cloudflare)")
+        }
+        Ok(r) => eprintln!(
+            "drt p2p: {id}: {}",
+            r.refusal(answer)
+                .unwrap_or_else(|| format!("answered {}", r.status))
+        ),
+        Err(e) => eprintln!("drt p2p: {id}: {e}"),
     }
 }
 

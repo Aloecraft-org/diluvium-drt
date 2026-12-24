@@ -30,6 +30,7 @@ families() {
 aloelite call
 webauthn call
 xmpp manifest a call needs an XMPP server, which plugins/xmpp's own tests start
+cloudflare call
 EOF
 }
 
@@ -57,6 +58,17 @@ local begun = host.call("webauthn/register_begin", { user_id = "u-1", user_name 
 print("challenge", #begun.challenge_id > 0, begun.options:find('"id":"example.com"', 1, true) ~= nil)
 EOF
     printf 'challenge\ttrue\ttrue\n' > expected.txt
+}
+
+# `list` and a refused port are the calls that need no Cloudflare.
+fixture_cloudflare() {
+    echo '{ "ports": [8080] }' > scope.json
+    cat > app.dlua <<'EOF'
+print("open", #host.call("cloudflare/list", {}))
+local _, status, detail = host.try("cloudflare/open", { port = 22 })
+print("port 22", status, detail:find("not in this plugin's scope", 1, true) ~= nil)
+EOF
+    printf 'open\t0\nport 22\terror\ttrue\n' > expected.txt
 }
 
 # depth: the run

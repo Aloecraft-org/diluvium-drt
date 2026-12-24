@@ -1,0 +1,30 @@
+[package]
+name = "drt-plugin-cloudflare"
+description = "The cloudflare plugin: Cloudflare quick tunnels (https://*.trycloudflare.com) to a local port, opened on request"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+rmpv = { workspace = true }
+drt-caps = { workspace = true }
+drt-connector = { workspace = true }
+drt-plugin = { workspace = true }
+# The tunnel itself: QUIC and Cap'n Proto RPC to Cloudflare's edge, with
+# no cloudflared subprocess. Its dependency tree (quinn, capnp, hickory,
+# reqwest) is the reason this is a plugin and not a connector in `drt`.
+# Pinned to the fork's release tag.
+cloudflare-quick-tunnel = { git = "https://github.com/Aloecraft-org/cloudflare-quick-tunnel-rs", tag = "v0.4.0" }
+# The tunnel's own tasks run here, on a runtime this process owns.
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time"] }
+
+[[bin]]
+name = "drt-plugin-cloudflare"
+path = "src/main.rs"
+
+[dev-dependencies]
+# The host's side, driven by hand: a manifest, a `PluginConnector`, calls.
+pollster = "0.4"
+serde_json = "1"

@@ -119,6 +119,12 @@ name = "plugin_run"
 harness = false
 required-features = ["plugins"]
 
+# The same, for the plugin a park calls (tests/p2p_cloudflare.rs).
+[[test]]
+name = "p2p_cloudflare"
+harness = false
+required-features = ["plugins", "p2p"]
+
 [dev-dependencies]
 tempfile = "3"
 # The plugin's side of the channel, for the test that is one
@@ -280,7 +286,7 @@ connector-exec = ["dep:drt-connector-exec"]
 # how a family reaches a deployment without a new binary, and a binary
 # that cannot start a program is a smaller thing to trust (exec's reason).
 # Off until a config names a `plugins` block.
-plugins = ["dep:drt-plugin"]
+plugins = ["dep:drt-plugin", "drt-p2p?/cloudflare"]
 # Node-owned stream sockets: `host:socket/listen|accept|read|write|close`
 # (doc/Plan-0.7.0.md §3). A socket is held by the node that opened it,
 # closed when that node is released and kept across its hibernation. `full`
