@@ -1,4 +1,4 @@
-# DRT — the Diluvium RunTime
+# Diluvium DRT (Diluvium Runtime)
 
 The runtime environment for [Diluvium](https://github.com/Aloecraft-org/diluvium):
 swarm, transparent host with root config, hostcall connectors, orchestration,
