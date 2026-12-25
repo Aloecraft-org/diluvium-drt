@@ -113,18 +113,22 @@ def read_frame(stream):
 # depth: reaching a hostname by an address looked up over HTTPS
 
 
-class NoAddress(OSError):
-    """The hostname is not in DNS: not yet, or no longer."""
+# Found once and kept. The resolver is many machines, and for the first
+# minutes one can still say "no such name" after another gave the address.
+ADDRESSES = {}
 
 
 def address(host):
+    if host in ADDRESSES:
+        return ADDRESSES[host]
     ask = urllib.request.Request(
         f"{RESOLVER}?name={host}&type=A", headers={"accept": "application/dns-json"}
     )
     with urllib.request.urlopen(ask, timeout=10) as answer:
         found = [a["data"] for a in json.load(answer).get("Answer", []) if a["type"] == 1]
     if not found:
-        raise NoAddress(f"{host} has no address")
+        raise OSError(f"{host} has no address yet")
+    ADDRESSES[host] = found[0]
     return found[0]
 
 
@@ -255,14 +259,8 @@ class Tunnel:
     def closes_with_the_park(self):
         self.park.send_signal(signal.SIGINT)
         self.park.wait(timeout=READY)
-
-        def gone():
-            try:
-                return fetch(self.host)[0] >= 500
-            except NoAddress:
-                return True
-
-        until(GONE, f"{self.url} no longer answering", gone)
+        # Cloudflare's own error, from the address that answered until now.
+        until(GONE, f"{self.url} failing", lambda: fetch(self.host)[0] >= 500)
 
 
 def main():
