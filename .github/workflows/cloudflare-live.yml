@@ -1,0 +1,36 @@
+name: Cloudflare live test
+
+# `drt p2p --cloudflare` over Cloudflare's real edge: opens an anonymous
+# quick tunnel from a parked drt and fetches through it from the public
+# internet (script/cloudflare-live.py). Manual only (Actions tab, this
+# workflow, "Run workflow"), so pushes and pull requests never depend on
+# Cloudflare being reachable or on its quick-tunnel rate limit.
+#
+# It tests the branch picked in "Run workflow".
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, so tunnels are not opened side by side.
+concurrency:
+  group: cloudflare-live
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build drt and the plugin
+        run: |
+          set -eu
+          cargo build --locked -p drt --features full
+          cargo build --locked -p drt-plugin-cloudflare
+      - name: A tunnel through Cloudflare
+        run: script/cloudflare-live.py target/debug/drt target/debug/drt-plugin-cloudflare
