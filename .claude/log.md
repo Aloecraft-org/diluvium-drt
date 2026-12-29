@@ -705,3 +705,16 @@ Open, for the owner:
   or a `drt p2p` forward.
 - `nats-server-rs` is pinned by commit (b6f6af2, its PR #2). The pin
   should move to a tag once that repo has one.
+
+## 2026-12-29, rest: connect_to (asked for by the owner in a Discofetch thread)
+
+Plan: a Cloudflare quick tunnel's name works at the edge before DNS has
+it, and a resolver asked early remembers the miss. Discofetch's server on
+gx failed with rest's `dns` error for about two minutes per new tunnel.
+Let an operator name the host a granted origin is dialled at, so the new
+name is never looked up.
+
+Done: `connect_to` on a `rest` allow entry, honoured by `ws` and `kv`,
+which share the scope. `changelog.d/rest-connect-to.yaml`. Three tests in
+`connectors/rest`. Not tested here: a real quick tunnel, which a cloud
+session may not open.

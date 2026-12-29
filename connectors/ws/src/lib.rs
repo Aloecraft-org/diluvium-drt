@@ -36,9 +36,9 @@
 //! parsed by `rest`'s own code, with `wss://` and `ws://` read as `https://`
 //! and `http://`: the same `headers` injected where the program cannot see
 //! them (an advertise token belongs there when a deployment can put it
-//! there), the same `allow_headers`, the same `allow_private` and the same
-//! check of the **resolved** address before anything connects, and the same
-//! `extra_roots` beside the public ones. An outbound socket is as much an
+//! there), the same `allow_headers` and `connect_to`, the same
+//! `allow_private` and the same check of the **resolved** address before
+//! anything connects, and the same `extra_roots` beside the public ones. An outbound socket is as much an
 //! SSRF primitive as an outbound request, and one grant shape for both is
 //! one thing an operator has to read.
 //!
@@ -837,12 +837,17 @@ async fn connect_any(addrs: &[std::net::SocketAddr]) -> Result<tokio::net::TcpSt
 /// is the rebinding window.
 async fn open(dial: &Dial) -> Result<Stream, String> {
     let url = &dial.url;
-    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((url.host.as_str(), url.port))
+    // `connect_to` in the scope, or the URL's own host.
+    let host = dial
+        .scope
+        .matching(url)
+        .map_or(url.host.as_str(), |entry| entry.dial_host(url));
+    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, url.port))
         .await
         .map_err(|e| format!("dns: {e}"))?
         .collect();
     if addrs.is_empty() {
-        return Err(format!("dns: '{}' resolves to nothing", url.host));
+        return Err(format!("dns: '{host}' resolves to nothing"));
     }
     // Plain text goes nowhere but this machine, whatever the name said.
     let addrs: Vec<std::net::SocketAddr> = if url.tls {
@@ -852,8 +857,7 @@ async fn open(dial: &Dial) -> Result<Stream, String> {
     };
     if addrs.is_empty() {
         return Err(format!(
-            "'{}' does not resolve to loopback, and ws:// goes nowhere else; use wss://",
-            url.host
+            "'{host}' does not resolve to loopback, and ws:// goes nowhere else; use wss://"
         ));
     }
     let addrs: Vec<std::net::SocketAddr> = addrs
@@ -862,8 +866,7 @@ async fn open(dial: &Dial) -> Result<Stream, String> {
         .collect();
     if addrs.is_empty() {
         return Err(format!(
-            "'{}' resolves only into private address space, which this instance was not granted (allow_private)",
-            url.host
+            "'{host}' resolves only into private address space, which this instance was not granted (allow_private)"
         ));
     }
     let tcp = connect_any(&addrs).await?;
