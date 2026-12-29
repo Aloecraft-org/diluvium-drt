@@ -32,6 +32,7 @@ nats call
 webauthn call
 xmpp manifest a call needs an XMPP server, which plugins/xmpp's own tests start
 cloudflare call
+sshtunnel call
 EOF
 }
 
@@ -87,6 +88,21 @@ local _, status, detail = host.try("cloudflare/open", { port = 22 })
 print("port 22", status, detail:find("not in this plugin's scope", 1, true) ~= nil)
 EOF
     printf 'open\t0\nport 22\terror\ttrue\n' > expected.txt
+}
+
+# The same two calls, which need no service either.
+fixture_sshtunnel() {
+    echo '{ "ports": [8080], "services": ["pinggy"] }' > scope.json
+    cat > app.dlua <<'EOF'
+print("open", #host.call("sshtunnel/list", {}))
+local function refused(service, port, why)
+  local _, status, detail = host.try("sshtunnel/open", { service = service, port = port })
+  print(service, port, status, detail:find(why, 1, true) ~= nil)
+end
+refused("pinggy", 22, "port 22 is not in this plugin's scope")
+refused("localhost.run", 8080, "localhost.run is not in this plugin's scope")
+EOF
+    printf 'open\t0\npinggy\t22\terror\ttrue\nlocalhost.run\t8080\terror\ttrue\n' > expected.txt
 }
 
 # depth: the run

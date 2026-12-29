@@ -1,0 +1,9 @@
+added:
+  - |
+    An `sshtunnel` plugin, `drt-plugin-sshtunnel` (`plugins/sshtunnel`): a
+    public HTTPS address for a local port from Pinggy or localhost.run,
+    with no account and no `ssh` program. `sshtunnel/open {service, port}`
+    answers the URL; `status`, `close` and `list` manage what is open. The
+    ports it may publish, and the services that may, are its scope. The
+    service carries and reads every byte, and Pinggy ends a free tunnel
+    after 60 minutes.
