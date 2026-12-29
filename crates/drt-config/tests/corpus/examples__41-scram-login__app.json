@@ -1,0 +1,15 @@
+{
+  "_comment": "A login server's crypto wiring with no key in it. `verify_only` wires the family without a master key, and the two SCRAM calls need none: what they work on is the user's own stored record.",
+
+  "program": { "path": "app.dlua" },
+
+  "_caps": "Each verb is its own grant. The program that sets passwords holds scram_credential; the one that checks logins needs scram_verify alone.",
+  "caps": [
+    { "capability": "host:crypto/scram_credential" },
+    { "capability": "host:crypto/scram_verify" }
+  ],
+
+  "connectors": {
+    "crypto": { "scope": { "verify_only": true } }
+  }
+}

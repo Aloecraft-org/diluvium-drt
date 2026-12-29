@@ -1,0 +1,93 @@
+parsed to:
+RootConfig {
+    root: InstanceConfig {
+        program: Some(
+            Path(
+                "<corpus>/app.dlua",
+            ),
+        ),
+        caps: [
+            Grant {
+                effect: Grant,
+                capability: "host:greet/hello",
+                scope: None,
+            },
+            Grant {
+                effect: Grant,
+                capability: "host:greet/shout",
+                scope: None,
+            },
+            Grant {
+                effect: Grant,
+                capability: "host:capabilities/list",
+                scope: None,
+            },
+        ],
+        budget: Budget {
+            instructions: None,
+            memory_kb: None,
+        },
+        numeric: Numeric {
+            max_elements: None,
+            max_tier: None,
+        },
+    },
+    defaults: DefaultConfig {
+        stun: [],
+        extra_roots: [],
+    },
+    commands: CommandsConfig {
+        p2p: None,
+    },
+    connectors: {},
+    plugins: {
+        "greet": PluginWiring {
+            manifest: "<corpus>/greet.plugin.json",
+            scope: Some(
+                Scope(
+                    Map(
+                        [
+                            (
+                                String(
+                                    Utf8String {
+                                        s: Ok(
+                                            "greeting",
+                                        ),
+                                    },
+                                ),
+                                String(
+                                    Utf8String {
+                                        s: Ok(
+                                            "hei",
+                                        ),
+                                    },
+                                ),
+                            ),
+                        ],
+                    ),
+                ),
+            ),
+            max_inflight: None,
+            call_timeout_ms: None,
+            dial_back_timeout_ms: None,
+        },
+    },
+    listeners: [],
+    residency: None,
+    relay: None,
+    stun: None,
+    bridge: None,
+    turn: None,
+    wireguard: None,
+    tunnel: None,
+    p2p: None,
+    netcheck: None,
+    webrtc: None,
+    identity: Identity {
+        host_key_path: None,
+    },
+    principals: [],
+    dlua_dir: None,
+    entry: None,
+    args: {},
+}

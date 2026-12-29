@@ -34,6 +34,7 @@ RootConfig {
                 host: None,
                 accept: [],
                 pair: None,
+                cloudflare: false,
                 forward: None,
                 all_ports: false,
                 forward_ports: None,

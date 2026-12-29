@@ -1,0 +1,13 @@
+$ drt p2p --listen-ws 18545 --forward
+drt p2p: --listen-ws: a bare --forward lets the caller name the destination, and a page must never pick the target
+exit 1
+
+$ drt run --config page.json
+upgrade  101
+status   HTTP/1.1 200 OK
+body     answered over a WebSocket: /hello
+
+the bridge's side of it:
+drt p2p: ws on 127.0.0.1:18545 forwarding to 127.0.0.1:18546
+drt bridge: 127.0.0.1:44774: bridged to 127.0.0.1:18546
+drt bridge: 127.0.0.1:44774: session ended

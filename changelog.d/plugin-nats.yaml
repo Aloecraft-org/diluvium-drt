@@ -1,0 +1,22 @@
+added:
+  - |
+    `drt-plugin-nats`: NATS for a program, as a plugin (`plugins/nats`,
+    over the new `drt-connector-nats`). A program calls `nats/connect`,
+    `publish`, `subscribe`, `unsubscribe`, `request`, `recv` and `close`;
+    connections are held by handle, with `wake` and `vital` as `ws` and
+    `xmpp` have them. The scope names one server (`url`), its `token` or
+    `user` and `password` as secrets the program never holds, and the
+    subjects a program may `publish` and `subscribe` to, with NATS's own
+    wildcards. A program may also answer a message it received, once, on
+    that message's reply subject. The client is `nats-server-rs`'s own;
+    it has no TLS, so `url` must be loopback, and it does not reconnect.
+    No `drt` build carries the family: it ships only as the plugin.
+  - |
+    `nats/serve`: a program starts a NATS server inside the plugin. It
+    runs only when the scope has `serve` (`true` for `127.0.0.1:4222`, or
+    an address) and the program calls it; nothing starts one otherwise,
+    and nothing in DRT falls back to one. The server asks its clients for
+    the scope's own token or password, an address other machines can
+    reach is refused without one, and it stops, closing its clients'
+    connections, on `nats/close` or when its program ends. The server is
+    `nats-server-rs`: core NATS, with no TLS, JetStream or clustering.

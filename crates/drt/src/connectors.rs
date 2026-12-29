@@ -108,9 +108,10 @@ pub const BUILTINS: &[Builtin] = &[
         |_| Ok(Arc::new(drt_connector_time::TimeConnector::new())),
         local
     ),
-    // Wired only when the config names it, and only ever to the directory
-    // the config grants: the program names files inside that, and nothing
-    // wires a default place on its behalf. That is why it is not `local`.
+    // Wired only when something names its place: a config, to the
+    // directory it grants, or a command line, to the places it grants
+    // (`cli::grant_command_line`). Nothing wires a default place on a
+    // program's behalf, which is why it is not `local`.
     builtin!("fs", "connector-fs", |_| Ok(Arc::new(
         drt_connector_fs::FsConnector::new()
     ))),
@@ -294,7 +295,8 @@ pub fn wire_connectors_with(config: &RootConfig, supplied: &Supplied) -> Result<
 /// carries that need no scope of their own — the zero-ceremony case, the
 /// rows marked `local`. `fs` is not among them on purpose: it has no
 /// default place, and inventing one on the program's behalf is the wrong
-/// the scope model exists to fix.
+/// the scope model exists to fix. A command line that names places is a
+/// different thing and wires it from `cli::grant_command_line`.
 ///
 /// Public because `cli::assemble` is not the only assembly any more: a
 /// page building a swarm without a config (`drt-web`'s `swarm` module) is

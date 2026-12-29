@@ -1,0 +1,9 @@
+{
+  "name": "42-a-plugin",
+  "teaches": "A plugin: a hostcall family drt does not carry, answered by a program drt starts on the first call. The plugin's main is one call to drt_plugin::plugin::run, it prints its own manifest, a plugins entry wires it with a scope, its calls are gated like a builtin's, and capabilities/list names it as the family's owner.",
+  "cmd": "./demo.sh",
+  "needs_network": false,
+  "needs_build": "full",
+  "needs_unix": true,
+  "normalise": []
+}

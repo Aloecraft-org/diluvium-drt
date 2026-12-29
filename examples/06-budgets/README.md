@@ -69,5 +69,7 @@ the only shape that spends this budget rather than sitting inside it.
 finishes all 400,000 steps: absent means unbounded.
 
 **Size budgets for programs you wrote.** A `pcall` around the loop catches
-exhaustion as an ordinary error, and enforcement does not resume afterwards. In
-v0.4.0, `instructions` is not containment for a program you do not trust.
+exhaustion as an ordinary error, and the program runs on. `drt run` then
+exits 1 and says the budget was exhausted and caught, but only once the
+program ends. `instructions` is not containment for a program you do not
+trust.

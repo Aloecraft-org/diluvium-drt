@@ -68,21 +68,22 @@ Then `ssh xps` is all of it.
 ## The key out of the URL you type
 
 The `?k=` is a credential, and a `ProxyCommand` line is in `~/.ssh/config`,
-in `ps` while the session runs, and in every "run this" you paste. The same
-verb reads a `tunnel` block instead, so the line names a file and the file
-holds the key:
+in `ps` while the session runs, and in every "run this" you paste. Every
+flag is a key of the `commands.p2p` block, so the line names a file and the
+file holds the key:
 
 ```json
-{ "tunnel": { "claim": "wss://relay.example/s/xps?k=YOUR_KEY" } }
+{ "commands": { "p2p": { "relay": "wss://relay.example/s/xps?k=YOUR_KEY" } } }
 ```
 
 ```
 Host xps
-    ProxyCommand drt --config ~/.drt/xps.json tunnel
+    ProxyCommand drt --config ~/.drt/xps.json p2p
     User you
 ```
 
-`chmod 600` it. The device's half is the same shape with `park` and `to`.
+`chmod 600` it. The device's half is the same shape with `park` and
+`forward`, and `19-a-tunnel-a-program-can-use` runs both from files.
 
 ## This is not `ssh/exec`
 
@@ -94,7 +95,7 @@ Host xps
 - **`drt p2p`** is *plumbing for a human's own client*. DRT never speaks
   SSH here; it carries bytes and OpenSSH does the rest.
 
-Want a program to read a command's output? `ssh/exec`. Want a shell? Tunnel.
+Want a program to read a command's output? `ssh/exec`. Want a shell? `drt p2p`.
 
 ## The two warnings from `11`, because they apply here too
 

@@ -32,6 +32,7 @@ RootConfig {
                 host: None,
                 accept: [],
                 pair: None,
+                cloudflare: false,
                 forward: Some(
                     List(
                         [

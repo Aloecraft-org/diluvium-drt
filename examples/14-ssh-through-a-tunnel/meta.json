@@ -1,7 +1,7 @@
 {
   "name": "14-ssh-through-a-tunnel",
   "teaches": "use your own ssh client through DRT with OpenSSH's ProxyCommand; scp, rsync, sftp and -L come free",
-  "cmd": "echo '$ drt tunnel'; drt tunnel; echo \"exit $?\"",
+  "cmd": "echo '$ drt p2p'; drt p2p; echo \"exit $?\"",
   "needs_network": false,
   "needs_build": "full",
   "normalise": []

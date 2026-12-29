@@ -1,0 +1,11 @@
+{
+  "name": "43-websocket-bridge",
+  "teaches": "drt p2p --listen-ws puts a WebSocket in front of one TCP target, as websockify does, so a client that can only open WebSockets (a page) reaches a plain TCP service. The deployment names the target and the client cannot; a bare --forward is refused for that reason. The client here is a program on the ws connector, whose scope names the bridge and nothing else.",
+  "cmd": "./demo.sh",
+  "needs_network": false,
+  "needs_build": "full",
+  "needs_listener": true,
+  "normalise": [
+    "s|^drt bridge: 127\\.0\\.0\\.1:[0-9]*: |drt bridge: 127.0.0.1:<port>: |"
+  ]
+}

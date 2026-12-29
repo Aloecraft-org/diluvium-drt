@@ -47,7 +47,11 @@ costs latency, never correctness.
 - **A record** is the JSON text of `doc/BrowserAccess.md` §2, at most 512
   bytes. The server does not read it beyond its size: what is in it is the
   two peers' business, and a peer refuses a bad one by the rules of §2.
-  A body that is not a record reaches the other peer, which refuses it.
+  A body that is not a record reaches the other peer, which refuses it,
+  but for one: `{"cloudflare":1}` asks for a Cloudflare tunnel, and the
+  answer is `{"cloudflare":1,"url":"https://…"}` or
+  `{"cloudflare":1,"error":"…"}` (`doc/P2P.md` §2.2). A page can send it
+  with one `fetch`.
 
 ## 2. The requests
 

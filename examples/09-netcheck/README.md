@@ -71,9 +71,9 @@ udp map    not measured (no STUN response from stun1.example:3478 after 3 attemp
 
 **`not measured` is a finding, so it gets a line.** A silently missing one
 reads as a measurement that passed. `address`, `tcp map` and `inbound` are an
-edge's half of the work and v0.4.0 has no edge to ask, so they say the above
-on every network. There is no flag to change that: an inbound test needs
-an edge to ask, and v0.4.0 has none.
+edge's half of the work, so with no edge named they say the above on every
+network. `--reflect <url>` names an edge for the first two, and `--port <n>`
+with `--probe-at <address>` asks one to connect back for the third.
 
 **`relay` is the fallback, and the exit code separates the two.** Taking relay
 on a network that could have punched costs a hop; the opposite mistake costs a

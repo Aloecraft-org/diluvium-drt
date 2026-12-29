@@ -40,11 +40,11 @@ which the parent does not hold, and the refusal says so. Attenuation is checked
 before anything is built, so that child never exists. `host.spawn` raises
 rather than returning a status, which is why it is the one line in `pcall`.
 
-**A budget is stated, and in v0.4.0 it does not attenuate.** The child's
-`instructions = 200000` is enforced on the child — `06-budgets` shows what
-running out looks like — but the swarm checks the *names* in a spawn request
-and not the *numbers*. A child stating a budget larger than its parent's is
-taken at its word today. Do not lean on it against code you did not write.
+**A budget attenuates like a grant.** The child's `instructions = 200000` is
+enforced on the child — `06-budgets` shows what running out looks like. A
+spawn that states a larger budget than its parent's is refused by name, the
+way the `host:fs/read` one is, and a child that states none gets its
+parent's rather than none at all.
 
 **A program parks itself, and an ancestor or the deployment may park it too.**
 `{op = 'hibernate'}` pushed on `system/lifecycle` is the child asking to be
@@ -58,8 +58,7 @@ only relation the swarm knows.
 **Waking is a delivery.** `wake_on_message = true` means a message pushed
 at the parked instance restores it and lands in its queue ahead of anything
 live. Messages from outside a deployment reach the root program. A child is
-reached through its endpoint reference: the `spawned` event carries it as
-`ref`, and `{op = 'ref', id = child.id}` on `system/lifecycle` asks again.
-`endpoint.bind(ref, name)` turns it into a queue to push to, and the push
-lands in the child's `inbox`. The handle `host.spawn` returns does not carry
-the reference yet, so there is no `child.push`.
+reached through the handle `host.spawn` returns: `child.push(msg)` lands in
+the child's `inbox`, parked or not. `child.ref` is the address behind it,
+which `endpoint.bind(ref, name)` turns into a queue for whoever it is handed
+to. `39-slow-work-in-a-worker` uses both.

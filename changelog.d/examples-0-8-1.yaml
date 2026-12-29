@@ -1,0 +1,23 @@
+added:
+  - |
+    Four examples. `examples/40-reaching-a-peer-directly` reaches a port
+    on a device through `drt p2p` and a signalling server, with no relay.
+    `examples/41-scram-login` runs `crypto/scram_credential` and
+    `crypto/scram_verify` against RFC 7677's exchange.
+    `examples/42-a-plugin` is a plugin written in the open: a `main` of
+    one call, the manifest it prints, and the `plugins` entry that wires
+    it. `examples/43-websocket-bridge` puts `drt p2p --listen-ws` in front
+    of a TCP service, with a program on the `ws` connector as the client.
+changed:
+  - |
+    `examples/14-ssh-through-a-tunnel` keeps its relay key in a
+    `commands.p2p` block, where it used the `tunnel` block that goes away,
+    and its gated command is `drt p2p`.
+fixed:
+  - |
+    Example READMEs that described older behaviour: a child's budget is
+    attenuated and `host.spawn`'s handle has `push` (`08`), `netcheck`
+    has `--reflect` and `--port` (`09`), `ssh/exec` runs (`10`), the STUN
+    server is `stdlib:stun` (`13`), a plugin can own a family (`18`), and
+    the release asset is `drt_linux_x86_64_musl` (`00`). The index counts
+    the examples there are, and no longer says `crypto` has none.

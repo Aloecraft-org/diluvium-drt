@@ -384,6 +384,23 @@ pub fn classify(token: &str, explicit: Option<Explicit>, profiles: &[ProfileName
     Requested::File(token.to_string())
 }
 
+/// The extension that makes a bare word a program file to `drt <file>`.
+pub const PROGRAM_EXTENSION: &str = ".dlua";
+
+/// The prefixes that make a word a path to `drt <file>`, whatever its name.
+pub const PATH_PREFIXES: &[&str] = &["/", "./", "../"];
+
+/// Whether `drt <token>` may mean "run this program file": the shape half of
+/// the rule, the other half being that the file is there.
+///
+/// A word that ends in `.dlua`, or that starts with `/`, `./` or `../`. No
+/// verb has a dot or a slash in it, so nothing here can be a verb, and a
+/// program run through a `#!` line always arrives as a path with a slash --
+/// which is what lets a program with no extension be a command of its own.
+pub fn is_program_shorthand(token: &str) -> bool {
+    token.ends_with(PROGRAM_EXTENSION) || PATH_PREFIXES.iter().any(|p| token.starts_with(p))
+}
+
 /// What to say when a bare token turned out to be a file that is not there.
 ///
 /// The one place the disambiguators get named. A reader who typed
@@ -943,6 +960,32 @@ pub fn fallback(cwd: &[String]) -> Option<String> {
 mod tests {
     use super::*;
     use crate::id::Uuid7;
+
+    #[test]
+    fn a_program_file_is_a_dlua_name_or_a_path() {
+        for yes in [
+            "xyz.dlua",
+            "/usr/bin/xyz",
+            "./xyz",
+            "../bin/xyz",
+            "a/b.dlua",
+        ] {
+            assert!(is_program_shorthand(yes), "{yes}");
+        }
+        // A verb, a mistyped verb, a bare name, another extension, a path
+        // with no leading dot: none is run by name.
+        for no in [
+            "start",
+            "statr",
+            "xyz",
+            "xyz.lua",
+            "bin/xyz",
+            ".dlua.bak",
+            "-",
+        ] {
+            assert!(!is_program_shorthand(no), "{no}");
+        }
+    }
 
     fn profile(entry: &str, caps: Vec<Grant>) -> RootConfig {
         RootConfig {

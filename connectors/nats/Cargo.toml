@@ -1,0 +1,26 @@
+[package]
+name = "drt-connector-nats"
+description = "The nats connector: NATS connections a node holds by handle, to one server the deployment names, with the secret kept host-side and subjects bounded by allow-lists"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+serde = { workspace = true }
+rmpv = { workspace = true }
+serde_json = "1"
+drt-caps = { workspace = true }
+drt-connector = { workspace = true }
+drt-config = { workspace = true }
+# The protocol, the client and the subject rules. Pinned to a commit: the
+# crate has no release yet. It adds nothing to the tree but itself; tokio,
+# bytes and serde_json are here already.
+nats-server-rs = { git = "https://github.com/Aloecraft-org/nats-server-rs", rev = "b6f6af223aba963736bae19d5fdf9ac410e4e406" }
+tokio = { version = "1", default-features = false, features = ["net", "time", "rt", "rt-multi-thread", "sync", "macros"] }
+
+[dev-dependencies]
+pollster = "0.4"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync"] }

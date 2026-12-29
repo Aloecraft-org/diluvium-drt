@@ -24,23 +24,67 @@ use crate::drive::{Next, Outcome, Solo};
 /// and the explanation is not this file's to hold.
 const BUDGET_ESCAPE_DOC: &str = "doc/Ask-0.5.0-Reply.md \u{a7}1.2";
 
+/// A program's command line as the statement that defines `arg`, Lua's own
+/// shape for it: the words at `1..n` and the program's name at `0`.
+///
+/// A statement in front of the program rather than a call into the instance,
+/// because the instance ABI has queues and no globals: source is the one
+/// thing a host hands a program before it runs. It ends without a newline,
+/// so the program's own lines keep their numbers in a traceback.
+///
+/// Every byte outside a short safe set is written as a decimal escape, so no
+/// word -- a quote, a newline, a long bracket -- can end the string early.
+pub fn arg_statement(script: &str, words: &[String]) -> String {
+    fn quoted(out: &mut String, word: &str) {
+        out.push('"');
+        for byte in word.bytes() {
+            if byte.is_ascii_alphanumeric() || b" _-./:=+,@%".contains(&byte) {
+                out.push(byte as char);
+            } else {
+                out.push_str(&format!("\\{byte:03}"));
+            }
+        }
+        out.push('"');
+    }
+    let mut out = String::from("arg={[0]=");
+    quoted(&mut out, script);
+    for word in words {
+        out.push(',');
+        quoted(&mut out, word);
+    }
+    out.push_str("} ");
+    out
+}
+
 /// Load the program under the ceiling. Nothing runs until the first tick.
 ///
 /// Through [`crate::modules::program_load`], so a program with modules beside
 /// it gets the generated chunk that carries them and a program without one
 /// gets its own source under its own name -- the second being every program
 /// that existed before modules did.
+///
+/// `args` is the program's own command line, which it reads as `arg` with
+/// the path it was run by at `arg[0]`. `None` defines no `arg` at all and
+/// leaves the source untouched: the REPL's `:run`, and a `drt run` that was
+/// given no words for the program, whose budget and step count must not move
+/// because drt learned to pass arguments.
 pub fn prepare(
     program: &Path,
+    args: Option<&[String]>,
     dispatcher: Arc<Dispatcher>,
     caps: Vec<Grant>,
     budget: drt_config::Budget,
     numeric: drt_config::Numeric,
 ) -> Result<Solo, String> {
     let loaded = crate::modules::program_load(program)?;
+    let source = match args {
+        Some(words) => arg_statement(&program.display().to_string(), words) + &loaded.source,
+        None => loaded.source,
+    };
     prepare_source(
-        &loaded.source,
+        &source,
         &loaded.name,
+        None,
         dispatcher,
         caps,
         budget,
@@ -56,14 +100,25 @@ pub fn prepare(
 /// from the command line rather than from a file they should go looking for;
 /// the leading `=` is the engine's own convention for a chunk name that is not
 /// a path, which is why a traceback does not invent quotes around it.
+///
+/// `args`, when given, becomes `arg` with `name` less its `=` at `arg[0]`.
 pub fn prepare_source(
     source: &str,
     name: &str,
+    args: Option<&[String]>,
     dispatcher: Arc<Dispatcher>,
     caps: Vec<Grant>,
     budget: drt_config::Budget,
     numeric: drt_config::Numeric,
 ) -> Result<Solo, String> {
+    let with_arg;
+    let source = match args {
+        Some(words) => {
+            with_arg = arg_statement(name.trim_start_matches('='), words) + source;
+            with_arg.as_str()
+        }
+        None => source,
+    };
     let engine = DiluviumEngine::new().map_err(|e| e.to_string())?;
     // The ceiling the config set (or the wide local default when there is
     // no config). What is actually reachable is the intersection with what
@@ -121,12 +176,13 @@ pub fn settle(next: &Next, dispatcher: &Dispatcher) -> Option<Result<(), String>
 /// it is over.
 pub fn run(
     program: &Path,
+    args: Option<&[String]>,
     dispatcher: Arc<Dispatcher>,
     caps: Vec<Grant>,
     budget: drt_config::Budget,
     numeric: drt_config::Numeric,
 ) -> Result<(), String> {
-    let prepared = prepare(program, dispatcher.clone(), caps, budget, numeric);
+    let prepared = prepare(program, args, dispatcher.clone(), caps, budget, numeric);
     drive(prepared, dispatcher)
 }
 
@@ -134,12 +190,21 @@ pub fn run(
 pub fn run_source(
     source: &str,
     name: &str,
+    args: Option<&[String]>,
     dispatcher: Arc<Dispatcher>,
     caps: Vec<Grant>,
     budget: drt_config::Budget,
     numeric: drt_config::Numeric,
 ) -> Result<(), String> {
-    let prepared = prepare_source(source, name, dispatcher.clone(), caps, budget, numeric);
+    let prepared = prepare_source(
+        source,
+        name,
+        args,
+        dispatcher.clone(),
+        caps,
+        budget,
+        numeric,
+    );
     drive(prepared, dispatcher)
 }
 
@@ -184,4 +249,24 @@ pub fn finish(dispatcher: &Dispatcher) -> Result<(), String> {
         return Ok(());
     }
     Err(lost.join("; "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::arg_statement;
+
+    #[test]
+    fn the_statement_is_one_line_and_escapes_what_could_end_a_string() {
+        assert_eq!(arg_statement("app.dlua", &[]), "arg={[0]=\"app.dlua\"} ");
+        let words = [
+            "a b".to_string(),
+            "q\"\n\\".to_string(),
+            "\u{e9}".to_string(),
+        ];
+        assert_eq!(
+            arg_statement("./x", &words),
+            "arg={[0]=\"./x\",\"a b\",\"q\\034\\010\\092\",\"\\195\\169\"} "
+        );
+        assert!(!arg_statement("x\ny", &words).contains('\n'));
+    }
 }

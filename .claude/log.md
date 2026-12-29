@@ -545,3 +545,176 @@ Done (branch claude/project-thread-ahs7up-sync):
   stays as the one command a thread runs on its own labelled pull
   request when only Cargo.lock or .claude/log.md conflict; the label's
   comment names it. pytest script/test_sync_prs.py, 6 passed.
+## 2026-11-30 run: the examples, caught up to 0.8.1
+
+Plan: the owner asked for the examples to be read against recent work,
+stale ones updated and new ones added, on a branch he reviews before
+anything merges. Run the gate, read each README against the code and fix
+what is false, then add examples for what 0.8.1 and the p2p work built
+and no numbered example runs. One pull request into `dev` on
+claude/project-thread-k4a3mj, not merged by this run.
+
+Done:
+- The gate passed before any change (38 ran, 3 skipped), so the drift
+  was prose. Fixed in 00, 06, 08, 09, 10, 13, 14, 18, 23, the index and
+  `run-all.sh --help`. Each corrected claim was run or read in the code:
+  a child's budget is attenuated and `host.spawn`'s handle has `push`,
+  a caught budget is reported in the exit status, `netcheck` has
+  `--reflect` and `--port`, `drt stun` is gone.
+- 14's gated command is `drt p2p` and its key file is a `commands.p2p`
+  block; the `tunnel` block it showed is the one going away.
+- New, all in the gate and the config corpus: 40 (`drt p2p` through
+  `--match`, no relay), 41 (SCRAM against RFC 7677 §3), 42 (a plugin,
+  the workspace member `drt-plugin-greet`), 43 (`--listen-ws` with a
+  `ws` connector program as the client).
+- `corpus.rs` does not count a `*.plugin.json` as a config: 42 writes
+  its manifest when it is run.
+- Not built: examples for `stdlib:session` and `ldap` (they want a
+  directory server), topics and JWT topic tokens, and WebAuthn. The
+  index names them under "Not covered".
+- Seen, not changed: `bridge::pump` drops the WebSocket without a close
+  frame when the target closes, so a client reads 1006.
+  `38-chat-over-xmpp` failed once while a `cargo check` ran beside the
+  gate, and passed the five other times it ran.
+
+## 2026-12-09 run: a program file runs by name and gets its arguments
+
+Plan: the owner asked, in the project thread, for `drt <file>` to run
+like `drt run <file>` when the file exists and ends in `.dlua` or starts
+with `/`, `./` or `../`, and for a `#!` program to receive its
+arguments. It is the drt half of `argcli`, the command-line library
+that went to diluvium as its pull request 61. One step on
+claude/project-thread-30er42, into dev.
+
+Done:
+- `Command::File`, clap's external subcommand, which `cli::shorthand`
+  turns into `Run` before anything matches on it. The page's terminal
+  goes through the same function.
+- `run::arg_statement`: the words become `arg={...} ` in front of the
+  program's source, with no newline, so line numbers hold. The instance
+  ABI has queues and no globals, so source is the one way in.
+- `drt run <program> -- [args]`. The words are not taken without `--`
+  there: `drt run app.dlua --config c.json` is in the tests and the
+  examples, and a trailing argument list would have handed `--config`
+  to the program.
+- `tests/run_args.rs`, ten tests against the real binary, a `#!` file
+  found on `PATH` among them.
+
+Learned:
+- The `arg` statement costs the program instructions. Defining it on
+  every run moved where `examples/06-budgets` and
+  `tests/determinism/03-reproducible` stop, so it is defined only when
+  there is a command line to define: always by name, and for `run` only
+  with words after `--`.
+- A sealed program cannot set its exit status. `argcli` raises
+  `exit status 2` for a usage error, which `drt run` prints with a
+  traceback and reports as 1. Asked the owner whether drt should answer
+  an exit call.
+- `require("argcli")` under drt finds the library only as a file beside
+  the program until the diluvium pin carries `diluvium_argcli_source`.
+
+Next: `-Gfsr`, `-Gfsw`, `-Gfsrw` and a grant for a path typed as an
+argument, which need the fs connector to hold more than one place.
+
+## 2026-12-09 run: a command line grants places
+
+Plan: the owner asked for `-Gfsr`/`-Gfsread`, `-Gfsw`/`-Gfswrite` and
+`-Gfsrw`/`-Gfsreadwrite` (`-G` for grant, the rest of the scheme left
+open on purpose), for the program file a command names to be readable
+by it, and for a path typed as an argument to be granted by being
+typed. A path outside what was granted must say so and never read as
+missing. One step on claude/project-thread-30er42, into dev.
+
+Done:
+- `drt_connector_fs::PlacesScope`, a third thing an `fs` scope can be:
+  several places, each a file or a directory with `read`, `write` or
+  `readwrite`, and paths as typed (relative to where the command was
+  typed, or absolute). A path is checked by where it really is, through
+  symlinks, whether or not anything is there yet.
+- `fs/stat` and `fs/claim`, for places and for a directory scope. Under
+  places `fs/claim` takes in a path the person typed as a word, or as
+  the value stuck to a flag, and refuses any other.
+- `CallError::denied`: a connector may answer `denied` about what a call
+  names. A path in no place gets it, with "is outside what this program
+  was granted".
+- `cli::split_grants` takes `-G<grant> <path>` and `-G<grant>=<path>`
+  apart before clap reads the line, and stops at the program's words.
+  `cli::grant_command_line` wires `fs` to the places: each `-G`, the
+  program file for reading, the program's words as claimable.
+- `connectors/fs/tests/places.rs` (10) and `crates/drt/tests/grants.rs`
+  (9, the real binary).
+
+Learned:
+- clap reads a short flag's stuck-on value as its only value, so
+  `-Gfsr ./data` cannot be two values of `-G` without the line being
+  split first.
+- Wiring `fs` on every config-less run would have made `examples/01-hello`
+  read its own source where it teaches that nothing but `time` answers.
+  So the command line's `fs` is wired only when the line says something:
+  a `-G`, or words for the program (always by name, after `--` for
+  `run`), the same rule `arg` follows.
+- A directory scope still answers `error` for an escaping path in
+  `fs/read` and the other three calls, as `examples/02` and `04` and the
+  page tests print. Only its two new calls say `denied`.
+
+Open, for the owner:
+- A program can claim `readwrite` on any word typed to it; drt cannot
+  see the program's spec, so "read unless the spec says output" is the
+  program's word.
+- `drt start` and a profile run refuse `-G`. Whether a deployment
+  should take one is his to say.
+- `readable` and `writable` from `fs/stat` say what the grant allows,
+  not what the operating system would; `drt_platform::fs::Backend` has
+  no permission bits to ask.
+
+## 2026-12-24 nats plugin (thread, branch claude/project-thread-ewy6ko)
+
+Plan: the owner asked for NATS in DRT as a plugin, client and server.
+(1) a client in `nats-server-rs` over its parser (that repo's PR #2);
+(2) `connectors/nats`, the family as a `Connector`, and `plugins/nats`,
+which serves it; (3) `nats/serve`, the server inside the plugin. One
+pull request into `dev` for (2) and (3): the session has one branch.
+
+Done:
+- `connectors/nats`: `nats/serve`, `connect`, `publish`, `subscribe`,
+  `unsubscribe`, `request`, `recv`, `close`. Scope `{url?, serve?,
+  token? | user?, password?, publish, subscribe}`. Not wired into `drt`:
+  no feature, no capability name, nothing in `crates/drt`. It reaches a
+  program only as the plugin.
+- `plugins/nats` (`drt-plugin-nats`), a line and a fixture in
+  `script/plugin-smoke.sh`, `changelog.d/plugin-nats.yaml`.
+- Tests: `connectors/nats/tests/against_a_server.rs` (8, a real
+  `nats-server-rs` in the test process), `plugins/nats/tests/
+  through_the_channel.rs` (3, one under a real `drt`).
+
+Learned:
+- The client's futures need a tokio reactor and `drt run` polls calls
+  with none, so every call that touches the client is spawned on the
+  connector's own runtime and its `JoinHandle` awaited. `recv` alone is
+  polled, as `ws` and `xmpp` do it.
+- A responder scoped to the subjects it serves could not answer: the
+  reply subject is the requester's inbox. So a reply subject handed out
+  by `recv` is good for one publish, NATS's `allow_responses`.
+- One plugin process per node means a second instance cannot see the
+  first one's server: it needs `url`. Only the instance that called
+  `serve` connects without one.
+
+Open, for the owner:
+- The client has no TLS, so `url` is loopback only, as `ws://` is. A
+  NATS on another machine needs TLS in `nats-server-rs`'s client first,
+  or a `drt p2p` forward.
+- `nats-server-rs` is pinned by commit (b6f6af2, its PR #2). The pin
+  should move to a tag once that repo has one.
+
+## 2026-12-29, rest: connect_to (asked for by the owner in a Discofetch thread)
+
+Plan: a Cloudflare quick tunnel's name works at the edge before DNS has
+it, and a resolver asked early remembers the miss. Discofetch's server on
+gx failed with rest's `dns` error for about two minutes per new tunnel.
+Let an operator name the host a granted origin is dialled at, so the new
+name is never looked up.
+
+Done: `connect_to` on a `rest` allow entry, honoured by `ws` and `kv`,
+which share the scope. `changelog.d/rest-connect-to.yaml`. Three tests in
+`connectors/rest`. Not tested here: a real quick tunnel, which a cloud
+session may not open.

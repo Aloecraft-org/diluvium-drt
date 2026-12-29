@@ -26,7 +26,8 @@
 //! ## surface block
 //!
 //! - Entry points: the `#[test]`s below.
-//! - Configurable: [`WITHIN`], how long any one thing may take to appear.
+//! - Configurable: [`WITHIN`], how long any one thing may take to appear;
+//!   [`NEXT_PROMPT`], what says a line was taken.
 //! - Fan-out: [`Sshd`] is the far end; [`Pty`] is the terminal.
 
 #![cfg(all(unix, feature = "connector-ssh"))]
@@ -51,6 +52,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const WITHIN: Duration = Duration::from_secs(20);
+
+/// The prompt after a line that prints nothing. The newline is what tells
+/// it from the editor's redraws, which write `dv> ` for every key: a line
+/// sent on a redraw can land while no reader is on the terminal, and its
+/// Enter then arrives as a newline, which the editor does not submit.
+const NEXT_PROMPT: &str = "\ndv> ";
 
 /// OpenSSH on a free port, admitting one client key, as whoever runs the
 /// test.
@@ -440,7 +447,7 @@ fn the_repl_hands_its_terminal_to_ssh_and_takes_it_back() {
     let mut t = Pty::spawn(&["repl".to_string()], 100, 30);
     t.expect("dv> ");
     t.send("x = 40\r");
-    t.expect("dv> ");
+    t.expect(NEXT_PROMPT);
     t.send(&format!(
         ":ssh {} {}\r",
         sshd.flags().join(" "),
@@ -722,7 +729,7 @@ fn the_repl_is_served_to_a_stock_ssh_client() {
     t.expect("drt repl");
     t.expect("dv> ");
     t.send("x = 40\r");
-    t.expect("dv> ");
+    t.expect(NEXT_PROMPT);
     t.send("x + 2\r");
     t.expect("42");
     // `print` reaches the session that typed it, before the answer.

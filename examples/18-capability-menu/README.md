@@ -59,10 +59,11 @@ from a deployment that wired nothing, which is exactly the wrong thing to be
 unable to tell apart.
 
 **`kind`, `owner` and `visibility` are the C host's fields, kept.** Every
-family here is `builtin` with a nil `owner` and `public` visibility, because
-DRT has no plugins to own a family and no visibility policy yet. They are on
-the wire so a program written against `dhost.c`'s `conn_capabilities` reads
-the same map from either host.
+family here is `builtin` with a nil `owner`, because the binary carries all
+three; a family a plugin answers reads `plugin` with its owner, which
+`42-a-plugin` shows. `visibility` is `public` everywhere: there is no
+visibility policy yet. They are on the wire so a program written against
+`dhost.c`'s `conn_capabilities` reads the same map from either host.
 
 `02-capabilities` is the other half of this: what a refusal looks like when
 you make the call instead of asking first.

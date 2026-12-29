@@ -51,8 +51,8 @@ has to say so out loud. Loopback here is only because this example probes
 itself.
 
 **A server is an app like any other.** `stun1.json` is a config with one
-block and no program — `drt stun` reads it and serves. Inside `drt start` the
-same server also reports its counters to the root program, on the queue the
-`stun` block names.
+block and `"entry": "stdlib:stun"`, a program carried inside the binary
+that prints what the block reports. A deployment with a program of its
+own reads the same counters on the queue the `stun` block names.
 
 Put it behind the same rate limiting as anything else that answers strangers.

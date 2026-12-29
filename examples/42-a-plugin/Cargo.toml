@@ -1,0 +1,16 @@
+[package]
+name = "drt-plugin-greet"
+description = "examples/42-a-plugin: a hostcall family drt does not carry, as a program drt starts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# The plugin's side of the channel. Outside this repository, name it by
+# git: drt-plugin = { git = "https://github.com/Aloecraft-org/diluvium-drt" }
+drt-plugin = { workspace = true }
+# What a call's arguments and its answer are, and how to read them.
+rmpv = { workspace = true }
+serde = { workspace = true }

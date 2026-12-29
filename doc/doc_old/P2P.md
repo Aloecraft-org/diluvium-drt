@@ -157,6 +157,29 @@ the entry gives, serves on the session as it serves a caller's, and
 reports the outcome. Without `--pair`, a `pair` entry is declined and the
 server is told so.
 
+`--cloudflare` lets a caller ask for a Cloudflare quick tunnel in place of
+a session. The parked side opens one to its `--forward`, which must be
+`127.0.0.1:<port>`, and answers with the URL:
+
+```
+drt-plugin-cloudflare --manifest > cloudflare.plugin.json
+drt --config mypc.json p2p --park drt://signal.example/v1/mypc --H auth=… --forward 127.0.0.1:8080 --cloudflare
+drt p2p drt://signal.example/v1/mypc --cloudflare        # prints https://….trycloudflare.com
+```
+
+`mypc.json` wires the plugin:
+`{"plugins": {"cloudflare": {"manifest": "cloudflare.plugin.json"}}}`.
+
+- Cloudflare carries every byte, so this is a relay, asked for by name on
+  both ends. Without `--cloudflare` the parked side refuses the request,
+  and no failed call turns into one.
+- The port must speak HTTP or WebSocket. Raw TCP does not cross.
+- Anyone with the URL reaches the port. A caller token and `--accept`
+  limit who may ask for the URL, not who may use it.
+- Callers share one tunnel. It is closed after 15 minutes without a
+  request or traffic, and the next request gets a new URL. A new URL can
+  answer 530 for a minute or so.
+
 **Two parked peers reach each other by one calling the other.** Parking
 and calling are not exclusive: a machine parked as `a` runs
 `drt p2p drt://signal.example/v1/b` to reach the peer parked as `b`, with

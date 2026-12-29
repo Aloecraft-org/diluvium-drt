@@ -1,0 +1,7 @@
+{
+  "name": "41-scram-login",
+  "teaches": "The server's half of a SCRAM-SHA-256 login: crypto/scram_credential turns a password into the record a server stores, and crypto/scram_verify checks a client's proof against that record and answers the signature that proves the server back. Run against RFC 7677's published exchange, under a crypto wiring that holds no key.",
+  "cmd": "drt run --config app.json",
+  "needs_network": false,
+  "normalise": []
+}

@@ -59,12 +59,12 @@ environment:
                "drt", so a meta.json "cmd" always spells the command the
                README spells, and CI can point this at a build.
 
-               Build it with --all-features.  A bare `cargo build` is a
-               SLIM binary -- no sql, ssh, rest, netcheck, tunnel or relay
-               -- and eight of these examples need those, so they are
-               skipped rather than run and diffed:
+               Build it with --features full.  A bare `cargo build` is a
+               SLIM binary -- no sql, ssh, rest, netcheck, p2p or relay
+               -- and twenty-four of these examples need those, so they
+               are skipped rather than run and diffed:
 
-                   cargo build --release --all-features
+                   cargo build --release --features full
                    DRT=../target/release/drt ./$SELF
 
   TIMEOUT      Seconds any one example may run before it is killed and
@@ -631,7 +631,7 @@ for name in ${examples[@]+"${examples[@]}"}; do
             # by rebuilding drt with it; a CORE feature is inside the pinned
             # diluvium, and no cargo flag reaches it -- so the advice that
             # fits a missing connector is wrong here, and being told to
-            # rebuild with --all-features when that cannot possibly help is
+            # rebuild with --features full when that cannot possibly help is
             # worse than being told nothing.
             wrong_features[${#wrong_features[@]}]=$name
             continue
@@ -721,7 +721,7 @@ if [ ${#skipped[@]} -gt 0 ]; then
 fi
 if [ ${#wrong_build[@]} -gt 0 ]; then
     printf 'skipped for needing a fuller build (NOT a pass): %s\n' "${wrong_build[*]}"
-    printf 'rebuild with --all-features to include them.\n'
+    printf 'rebuild with --features full to include them.\n'
 fi
 if [ ${#wrong_features[@]} -gt 0 ]; then
     printf 'skipped for needing a core feature (NOT a pass): %s\n' "${wrong_features[*]}"

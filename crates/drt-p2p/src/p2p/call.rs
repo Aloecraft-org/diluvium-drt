@@ -8,7 +8,8 @@
 //! - Entry points: [`connect`], a peer reached and the session up, for this
 //!   role and for anything else that wants a [`Call`] (the `drt://`
 //!   forward); [`session`], the same with the role's carrier (`drt ssh`);
-//!   [`run`], the role carried out, returning the exit status.
+//!   [`run`], the role carried out, returning the exit status;
+//!   `ask_for_tunnel`, the same with `--cloudflare`: a URL, no session.
 //! - Configurable: [`EOF_GRACE`]; [`Dial`], what every call is made with.
 //! - Fan-out: the match on [`How`] in `connect`: a record in hand, a
 //!   signalling request, or a WebSocket relay, which carries bytes and not
@@ -128,6 +129,9 @@ async fn reach(
 /// ends. Returns when stdio ends, or with a command when it exits, with its
 /// status; with ports alone, never. The status is 0 but for a command.
 pub async fn run(role: &CallRole, roots: &[CertificateDer<'static>]) -> Result<u8, String> {
+    if role.cloudflare {
+        return ask_for_tunnel(&role.peer, &role.dial, roots).await;
+    }
     if let Some(Peer {
         how: How::Ws(url), ..
     }) = &role.relay
@@ -256,6 +260,29 @@ pub async fn run(role: &CallRole, roots: &[CertificateDer<'static>]) -> Result<u
 /// ports are bound. Its exit status is this process's, as `ssh host cmd`
 /// makes the remote command's: a signal is 128 plus its number, as a shell
 /// reports it. Returning ends the process, and the call with it.
+/// `--cloudflare`: ask the parked peer for a tunnel, print its URL on
+/// stdout, and exit. No session is opened; the URL reaches the peer's
+/// forward through Cloudflare (p2p/cloudflare.rs).
+async fn ask_for_tunnel(
+    peer: &Peer,
+    dial: &Dial,
+    roots: &[CertificateDer<'static>],
+) -> Result<u8, String> {
+    let url = peer.calls_url().expect("a signalling peer has a URL");
+    let body = super::cloudflare::request();
+    let reply = http::request("POST", &url, &dial.headers, Some(&body), roots).await?;
+    if let Some(why) = reply.refusal(&url) {
+        return Err(why);
+    }
+    let tunnel = super::cloudflare::read_answer(&reply.text(), &peer.shown())?;
+    println!("{tunnel}");
+    eprintln!(
+        "drt p2p: Cloudflare carries this tunnel, and anyone with the URL reaches the peer's \
+         forward; a new one can answer 530 for a minute while it warms up"
+    );
+    Ok(0)
+}
+
 async fn command(argv: &[String]) -> Result<u8, String> {
     let (program, args) = argv
         .split_first()

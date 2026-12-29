@@ -1,0 +1,4 @@
+stored  s=W22ZaJ0SNY7soEsUEjb6gQ== i=4096
+        stored_key=WG5d8oPm3OtcPnkdi4Uo7BkeZkBFzpcXkuLmtbsT4qY=
+login   true v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+wrong   false v=nil

@@ -1,0 +1,15 @@
+added:
+  - |
+    `drt <file> [args]` runs a program file by name. The file must exist
+    and either end in `.dlua` or be written with a leading `/`, `./` or
+    `../`; everything after it is the program's. A file whose first line
+    is `#!/usr/bin/env drt` is therefore a command of its own, with its
+    own arguments. Any other first word that is not a verb is refused as
+    an unrecognized subcommand, with exit status 2.
+  - |
+    A program run by `drt run` or by name reads its command line as
+    `arg`, Lua's own shape for it: the words at `arg[1]` on and what it
+    was run as at `arg[0]`. `drt run <program> -- [args]` takes them
+    after `--`, because `run` accepts drt's own flags on either side of
+    the program. A `drt run` given no words defines no `arg`, and the
+    program's budget and step count are what they were.

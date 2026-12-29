@@ -1,0 +1,13 @@
+-- The service on the device: 17-serving-http's listener, unchanged. Nothing
+-- here knows how a request reached it.
+local requests = queue.declare('http_in',  {capacity = 8})
+local replies  = queue.declare('http_out', {capacity = 8, exported = true})
+
+-- example: omits a shutdown path; whatever supervises the deployment stops it
+while true do
+  local _, req = queue.wait({requests})
+  queue.push(replies, {
+    conn = req.conn, status = 200, content_type = 'text/plain',
+    body = 'answered by the device: ' .. req.path .. '\n',
+  })
+end
