@@ -208,6 +208,11 @@ impl Url {
 ///   doing its actual job rather than just gating a call name.
 /// - **`allow_headers`**, when present, is the *only* set the guest may
 ///   set on that origin. Absent means "anything not reserved".
+/// - **`connect_to`** is a host to open the connection to in place of the
+///   URL's own, whose name is then never looked up. `Host`, SNI and the
+///   certificate check still use the URL's. For names in front of one
+///   shared edge that exist there before they exist in DNS, where asking
+///   early makes a resolver remember "no such name".
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RestScope {
     allow: Vec<AllowEntry>,
@@ -235,9 +240,17 @@ pub struct AllowEntry {
     pub headers: std::collections::BTreeMap<String, String>,
     /// When `Some`, the exhaustive set of header names the guest may set.
     pub allow_headers: Option<std::collections::BTreeSet<String>>,
+    /// The host dialled in place of the URL's: a name or an IP literal.
+    pub connect_to: Option<String>,
 }
 
 impl AllowEntry {
+    /// The host to resolve and connect to for this URL. Whatever it is,
+    /// the addresses it gives are still the ones `permits_address` judges.
+    pub fn dial_host<'a>(&'a self, url: &'a Url) -> &'a str {
+        self.connect_to.as_deref().unwrap_or(&url.host)
+    }
+
     /// Whether the guest may set this header name on this origin. Public
     /// for `connectors/ws`, which grants origins in this same shape.
     pub fn guest_may_set(&self, lower: &str) -> bool {
@@ -264,7 +277,28 @@ enum EntryShape {
         headers: std::collections::BTreeMap<String, HeaderValue>,
         #[serde(default)]
         allow_headers: Option<Vec<String>>,
+        #[serde(default)]
+        connect_to: Option<String>,
     },
+}
+
+/// A `connect_to`, checked: a bare host. The port is the URL's, so one
+/// written here is refused rather than ignored.
+fn connect_host(origin: &str, raw: String) -> Result<String, String> {
+    let bare = raw
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(&raw);
+    let is_name = !bare.is_empty()
+        && bare
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'));
+    if is_name || bare.parse::<std::net::Ipv6Addr>().is_ok() {
+        return Ok(bare.to_string());
+    }
+    Err(format!(
+        "allow entry '{origin}': connect_to '{raw}' is not a host name or an IP address on its own (no scheme, port or path)"
+    ))
 }
 
 /// An injected header's value in the config: the text itself, or
@@ -366,19 +400,23 @@ impl RestScope {
         let extra_roots = load_roots(&root_files)?;
         let mut allow = Vec::new();
         for entry in raw {
-            let (raw_origin, headers, allow_headers) = match entry {
-                EntryShape::Origin(o) => (o, Default::default(), None),
+            let (raw_origin, headers, allow_headers, connect_to) = match entry {
+                EntryShape::Origin(o) => (o, Default::default(), None, None),
                 EntryShape::Table {
                     origin,
                     headers,
                     allow_headers,
-                } => (origin, headers, allow_headers),
+                    connect_to,
+                } => (origin, headers, allow_headers, connect_to),
             };
             // Parsed through the same parser the request uses, so an
             // allowlist entry cannot mean something different from the URL
             // it is meant to authorise.
             let origin =
                 Url::parse(&raw_origin).map_err(|e| format!("allow entry '{raw_origin}': {e}"))?;
+            let connect_to = connect_to
+                .map(|host| connect_host(&raw_origin, host))
+                .transpose()?;
             // Names are normalised once, here, so no comparison below has
             // to remember that HTTP header names are case-insensitive.
             let mut lowered = std::collections::BTreeMap::new();
@@ -402,6 +440,7 @@ impl RestScope {
                 headers: lowered,
                 allow_headers: allow_headers
                     .map(|v| v.into_iter().map(|h| h.to_ascii_lowercase()).collect()),
+                connect_to,
             });
         }
         Ok(RestScope {
@@ -946,7 +985,8 @@ async fn fetch(
     // Resolve first and check every candidate, then connect to one we
     // checked — not to a name we would resolve again. Re-resolving after
     // the check is the rebinding window.
-    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((url.host.as_str(), url.port))
+    let host = entry.dial_host(url);
+    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, url.port))
         .await
         .map_err(|_| "dns".to_string())?
         .collect();
@@ -959,8 +999,7 @@ async fn fetch(
         .find(|a| scope.permits_address(a.ip()))
     else {
         return Err(format!(
-            "'{}' resolves only into private address space, which this instance was not granted (allow_private)",
-            url.host
+            "'{host}' resolves only into private address space, which this instance was not granted (allow_private)"
         ));
     };
 
@@ -1328,6 +1367,7 @@ mod tests {
             origin: Url::parse(origin).unwrap(),
             headers: Default::default(),
             allow_headers: None,
+            connect_to: None,
         }
     }
 
@@ -2022,6 +2062,87 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(r.body, b"hello world");
+    }
+
+    /// A scope of one `http://*.name.invalid:port` entry with a
+    /// `connect_to`. `.invalid` never resolves (RFC 2606), so a call that
+    /// succeeds is a call that never looked the URL's name up.
+    fn scope_connecting_to(
+        host: &str,
+        port: u16,
+        allow_private: bool,
+    ) -> Result<RestScope, String> {
+        let entry = rmpv::Value::Map(vec![
+            (
+                "origin".into(),
+                format!("http://*.name.invalid:{port}").into(),
+            ),
+            ("connect_to".into(), host.into()),
+        ]);
+        RestScope::parse(Some(&scope_of(rmpv::Value::Map(vec![
+            ("allow".into(), rmpv::Value::Array(vec![entry])),
+            ("allow_private".into(), allow_private.into()),
+        ]))))
+    }
+
+    #[tokio::test]
+    async fn connect_to_is_dialled_and_the_urls_own_name_is_never_looked_up() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut scratch = [0u8; 1024];
+            let n = sock.read(&mut scratch).await.unwrap();
+            sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi")
+                .await
+                .unwrap();
+            String::from_utf8_lossy(&scratch[..n]).to_ascii_lowercase()
+        });
+        let url = Url::parse(&format!("http://new.name.invalid:{port}/x")).unwrap();
+        let wait = Duration::from_secs(5);
+
+        let scope = scope_connecting_to("127.0.0.1", port, true).unwrap();
+        let r = request(&url, "GET", &None, None, &scope, wait)
+            .await
+            .unwrap();
+        assert_eq!(r.body, b"hi");
+        let seen = seen.await.unwrap();
+        assert!(
+            seen.contains("host: new.name.invalid"),
+            "the origin is still told the URL's name: {seen}"
+        );
+    }
+
+    #[tokio::test]
+    async fn connect_to_does_not_get_around_allow_private() {
+        let url = Url::parse("http://new.name.invalid:9/x").unwrap();
+        let scope = scope_connecting_to("127.0.0.1", 9, false).unwrap();
+        let e = request(&url, "GET", &None, None, &scope, Duration::from_secs(5))
+            .await
+            .unwrap_err();
+        assert!(e.contains("'127.0.0.1' resolves only into private"), "{e}");
+    }
+
+    #[test]
+    fn connect_to_is_a_bare_host_or_a_startup_refusal() {
+        for good in [
+            "edge.example.com",
+            "104.16.0.1",
+            "2606:4700::1",
+            "[2606:4700::1]",
+        ] {
+            assert!(scope_connecting_to(good, 80, false).is_ok(), "{good}");
+        }
+        for bad in [
+            "",
+            "https://edge.example.com",
+            "edge.example.com:443",
+            "a/b",
+            "a@b",
+        ] {
+            let e = scope_connecting_to(bad, 80, false).unwrap_err();
+            assert!(e.contains("connect_to"), "{bad}: {e}");
+        }
     }
 
     /// A request with no identity is a request Cloudflare blocks.

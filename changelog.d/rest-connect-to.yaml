@@ -1,0 +1,10 @@
+added:
+  - |
+    An origin in a `rest` scope may say `connect_to`: a host the connector
+    opens the connection to in place of the URL's own, which is then never
+    looked up. `Host`, SNI and the certificate check stay the URL's, and
+    the address reached is still checked against `allow_private`. It is for
+    a name that works at a shared edge before it exists in DNS, such as a
+    new Cloudflare quick tunnel's: `{"origin":
+    "https://*.trycloudflare.com", "connect_to": "trycloudflare.com"}`.
+    `ws` and `kv` take it too, since their origins are `rest`'s.
