@@ -1,0 +1,29 @@
+[package]
+name = "drt-plugin-sshtunnel"
+description = "The sshtunnel plugin: a public HTTPS address for a local port from Pinggy or localhost.run, over SSH, opened on request"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+rmpv = { workspace = true }
+drt-caps = { workspace = true }
+drt-connector = { workspace = true }
+drt-plugin = { workspace = true }
+# The SSH client, the version and fork the workspace already resolves. No
+# `ssh` program is needed on the machine.
+russh = { version = "0.63.2", default-features = false, features = ["ring", "rsa"] }
+# The version russh takes its RNG from.
+rand = { version = "0.10", features = ["thread_rng"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "io-util", "time", "sync"] }
+
+[[bin]]
+name = "drt-plugin-sshtunnel"
+path = "src/main.rs"
+
+[dev-dependencies]
+# The host's side, driven by hand: a manifest, a `PluginConnector`, calls.
+pollster = "0.4"
+serde_json = "1"

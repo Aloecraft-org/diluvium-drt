@@ -718,3 +718,21 @@ Done: `connect_to` on a `rest` allow entry, honoured by `ws` and `kv`,
 which share the scope. `changelog.d/rest-connect-to.yaml`. Three tests in
 `connectors/rest`. Not tested here: a real quick tunnel, which a cloud
 session may not open.
+
+## 2026-12-29, plugins/sshtunnel (asked for by the owner in a Discofetch thread)
+
+Plan: Cloudflare took 5 to 17 minutes that day to publish a new quick
+tunnel's name. The owner asked for Pinggy and localhost.run as plugins
+beside `plugins/cloudflare`. Both are "connect over SSH and forward a
+port", so: one plugin, one table entry per service.
+
+Done: `plugins/sshtunnel`, its line and fixture in
+`script/plugin-smoke.sh`, `changelog.d/plugin-sshtunnel.yaml`. Eight tests
+against a stand-in SSH service, two through the channel. On a GitHub
+runner under drt v0.8.1-dev.100, three tunnels each with the real
+services: Pinggy's first answer after 1.5 to 2.3 s, localhost.run's after
+2.9 to 5.7 s. Pinggy showed one host key at five addresses in different
+regions, localhost.run one set at three.
+
+Not tested: what happens at Pinggy's 60 minutes, and localhost.run
+changing a connected tunnel's address.
