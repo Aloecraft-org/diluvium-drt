@@ -42,6 +42,8 @@
 //!   so nobody on the way can pose as the service. Neither service
 //!   publishes its keys: the ones here are what their servers showed when
 //!   this was written.
+//! - **A chunked request arrives with a length instead** (`request.rs`),
+//!   because drt's listener takes no other and Pinggy makes them.
 //! - **The URL is the only key**, and Pinggy's has this machine's public
 //!   IP address in it.
 //! - **It ends.** Pinggy closes a free tunnel after 60 minutes. `status`
@@ -62,7 +64,10 @@ use russh::client::{self, ChannelOpenHandle, Handle, Msg, Session};
 use russh::keys::ssh_key::{Algorithm, HashAlg, PrivateKey};
 use russh::keys::{PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{Channel, ChannelMsg, Disconnect};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
+
+mod request;
 
 /// What the plugin says about itself: it takes a scope and says nothing
 /// unprompted.
@@ -546,8 +551,15 @@ impl client::Handler for Forwarder {
         let port = self.port;
         // Dropping the channel, when the port refuses, closes it.
         tokio::spawn(async move {
-            if let Ok(mut local) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
-                let _ = tokio::io::copy_bidirectional(&mut channel.into_stream(), &mut local).await;
+            let Ok(mut local) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await else {
+                return;
+            };
+            let mut public = channel.into_stream();
+            let Ok(request) = request::first(&mut public).await else {
+                return;
+            };
+            if local.write_all(&request).await.is_ok() {
+                let _ = tokio::io::copy_bidirectional(&mut public, &mut local).await;
             }
         });
         Ok(())

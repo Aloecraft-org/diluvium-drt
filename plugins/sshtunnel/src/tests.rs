@@ -4,18 +4,23 @@
 use super::*;
 use russh::server::{self, Auth, Server as _};
 use russh::{Channel, ChannelId};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
 
 const ADDRESS: &str = "Help is at https://docs.example.test\r\n\
                        https://abc-1.free.example.test and more\r\n";
+
+/// What a caller sends, as the service passes it on.
+const PING: &[u8] = b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nping\r\n0\r\n\r\n";
+/// The same as the port on this machine gets it.
+const PINGED: &[u8] = b"POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nping";
 
 /// What the stand-in prints, and whether it hangs up after that.
 #[derive(Clone)]
 struct StandIn {
     prints: &'static str,
     hangs_up: bool,
-    /// Hands over one connection, which sends `ping`, and reports the
+    /// Hands over one connection, which sends [`PING`], and reports the
     /// answer here.
     answered: Arc<Mutex<Option<tokio::sync::oneshot::Sender<String>>>>,
 }
@@ -60,7 +65,7 @@ impl server::Handler for StandIn {
                 .await
                 .unwrap();
             let mut stream = channel.into_stream();
-            stream.write_all(b"ping").await.unwrap();
+            stream.write_all(PING).await.unwrap();
             let mut got = [0; 4];
             stream.read_exact(&mut got).await.unwrap();
             let _ = answered.send(String::from_utf8_lossy(&got).into());
@@ -122,15 +127,15 @@ fn run<T>(f: impl std::future::Future<Output = T>) -> T {
         .block_on(f)
 }
 
-/// A server on this machine that answers `ping` with `pong`.
+/// A server on this machine that answers [`PINGED`] with `pong`.
 async fn local_port() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         let (mut s, _) = listener.accept().await.unwrap();
-        let mut got = [0; 4];
+        let mut got = [0; PINGED.len()];
         s.read_exact(&mut got).await.unwrap();
-        assert_eq!(&got, b"ping");
+        assert_eq!(&got, PINGED);
         s.write_all(b"pong").await.unwrap();
     });
     port
