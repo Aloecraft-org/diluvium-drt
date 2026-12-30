@@ -736,3 +736,23 @@ regions, localhost.run one set at three.
 
 Not tested: what happens at Pinggy's 60 minutes, and localhost.run
 changing a connected tunnel's address.
+
+## 2026-12-29, fs/move, fs/mkdir and plugins beside drt (asked for by the owner in a Discofetch thread)
+
+Plan: programs that sort a person's files need to move them and make
+folders, and could only copy and delete. Two gaps found on the way: a
+write followed a link out of the grant, and a plugin had to be downloaded
+by hand and named by full path.
+
+Done: `fs/move` and `fs/mkdir` over every backend, neither replacing
+anything; the jail resolves a link at the final name before writing;
+`--plugin` in both install scripts; `manifest` optional in a `plugins`
+entry (`crates/drt-plugin/src/installed.rs`).
+`changelog.d/fs-move.yaml`, `changelog.d/plugin-beside-drt.yaml`.
+
+Learned: a hard link then a remove is the one portable way to move a file
+that refuses in the same step it would have replaced. Directories, and
+disks without hard links, still look first and rename after.
+
+Not tested: a page's own filesystem object under `fs/move` (it takes the
+trait's default, files only), and a real release's `--plugin` download.

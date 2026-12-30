@@ -98,7 +98,8 @@ irm https://software.aloecraft.org/releases/diluvium-drt/latest/start-drt.ps1 | 
 Releases live side by side under `<prefix>/share/drt/versions/`, with
 `<prefix>/bin/drt` linked to the one in use. The prefix is `/usr/local`
 when writable, else `~/.local`; `--prefix` overrides it. `--slim` takes
-the size profile. The script prefers the release mirror and falls back to
+the size profile. `--plugin <name>` installs a plugin beside `drt`, where
+`"plugins": {"<name>": {}}` in a config finds it. The script prefers the release mirror and falls back to
 GitHub Releases; `DRT_MIRROR=file:///mnt/xfer/drt` installs from a
 directory you already have. An install also sets up tab completion for
 bash (with the bash-completion package), zsh, fish and PowerShell; zsh

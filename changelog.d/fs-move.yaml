@@ -1,0 +1,18 @@
+added:
+  - |
+    `fs/move {from, to}` moves a file or a directory, and `fs/mkdir
+    {path}` makes one directory in one that is there. A move never
+    replaces anything: something at `to` is an error, and both are left
+    alone. `to` is the whole new path, the name included. Both ends need
+    write access, and what was granted cannot itself be moved. `fs/mkdir`
+    answers `true` when it made the directory and `false` when there was
+    one. The capabilities are `host:fs/move` and `host:fs/mkdir`, which
+    `host:fs/*` covers. A page whose filesystem is its own object moves
+    files and not directories.
+fixed:
+  - |
+    `fs/write` no longer follows a link out of the granted directory. A
+    link at the name being written, to a file outside or to one that did
+    not exist yet, was written through; it is now refused, as a link in
+    the middle of a path always was. A link that leads somewhere inside is
+    followed as before.

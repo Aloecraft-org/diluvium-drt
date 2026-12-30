@@ -159,17 +159,11 @@ mod offer {
         pub fn new(config: &RootConfig, port: u16) -> Result<Offer, String> {
             let wiring = config.plugins.get(FAMILY).ok_or_else(|| {
                 format!(
-                    "--cloudflare needs the plugin: `drt-plugin-{FAMILY} --manifest > \
-                     {FAMILY}.plugin.json`, then `\"plugins\": {{\"{FAMILY}\": {{\"manifest\": \
-                     \"{FAMILY}.plugin.json\"}}}}` in the --config file"
+                    "--cloudflare needs the plugin: `install.sh --plugin {FAMILY}`, then \
+                     `\"plugins\": {{\"{FAMILY}\": {{}}}}` in the --config file"
                 )
             })?;
-            let bytes = std::fs::read(&wiring.manifest).map_err(|e| {
-                format!(
-                    "the plugin '{FAMILY}' names the manifest '{}', which cannot be read: {e}",
-                    wiring.manifest
-                )
-            })?;
+            let bytes = drt_plugin::installed::manifest_of(FAMILY, &wiring.manifest)?;
             let manifest = Manifest::parse(&bytes)
                 .and_then(|m| {
                     m.with_overrides(Overrides {

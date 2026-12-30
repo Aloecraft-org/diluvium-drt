@@ -827,7 +827,7 @@
           "minimum": 0
         },
         "manifest": {
-          "description": "The `<name>.plugin.json` that describes this plugin, resolved the\nway every other path in a config is.",
+          "description": "The `<name>.plugin.json` that describes this plugin, resolved the\nway every other path in a config is. Left out, the plugin is the\n`drt-plugin-<family>` beside the running `drt`, where `install.sh\n--plugin <family>` puts it, and it is asked for its manifest.",
           "type": "string"
         },
         "max_inflight": {
@@ -851,10 +851,7 @@
           ]
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "manifest"
-      ]
+      "additionalProperties": false
     },
     "Program": {
       "description": "Where a program's source comes from. Config never carries the\napplication's own filenames as *scopes* — this is the program itself.",

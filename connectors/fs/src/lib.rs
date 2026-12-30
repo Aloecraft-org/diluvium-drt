@@ -28,7 +28,7 @@
 //! ## surface block
 //!
 //! - [`FsConnector`]: `fs/read`, `fs/write`, `fs/list`, `fs/remove`,
-//!   `fs/stat`, `fs/claim`.
+//!   `fs/move`, `fs/mkdir`, `fs/stat`, `fs/claim`.
 //! - The three things a scope can grant, decided by [`Grant::parse`]:
 //!   - a directory, [`FsScope`]: `"dir"` or `{scope, access, max_bytes}`,
 //!     over the host's filesystem.
@@ -150,7 +150,8 @@ impl FsScope {
     ///
     /// `must_exist` is false for writes, where the file is legitimately not
     /// there yet — then the *parent* is resolved instead, so a symlinked
-    /// parent pointing out of the jail is still caught.
+    /// parent pointing out of the jail is still caught, and so is a link at
+    /// the name itself, which a write would follow.
     pub fn resolve(
         &self,
         fs: &dyn Backend,
@@ -193,7 +194,13 @@ impl FsScope {
             let name = joined
                 .file_name()
                 .ok_or_else(|| Refusal::Unresolved(format!("'{rel}' names no file")))?;
-            parent.join(name)
+            let named = parent.join(name);
+            if fs.is_symlink(&named) {
+                fs.canonicalize(&named)
+                    .map_err(|_| Refusal::Unresolved(dangling(rel)))?
+            } else {
+                named
+            }
         };
         // And again on what the filesystem actually resolved to, which is
         // where a symlink pointing out of the jail is caught.
@@ -226,6 +233,12 @@ impl Refusal {
 /// on which target it is asked on. A prefix (`C:`) counts too.
 fn names_a_root(path: &Path) -> bool {
     path.has_root() || path.is_absolute()
+}
+
+/// A link to something that is not there. Writing to it would make the
+/// target, wherever that is, so it is not followed.
+fn dangling(path: &str) -> String {
+    format!("'{path}' goes through a link to something that is not there")
 }
 
 fn outside(rel: &str) -> String {
@@ -525,6 +538,9 @@ fn real_path(fs: &dyn Backend, base: &Path, path: &str) -> Result<PathBuf, Strin
             real.extend(tail.iter().rev());
             return Ok(real);
         }
+        if fs.is_symlink(&head) {
+            return Err(dangling(path));
+        }
         match head.file_name() {
             Some(name) => tail.push(name.to_os_string()),
             None => return Err(format!("'{path}' starts nowhere this filesystem has")),
@@ -593,6 +609,23 @@ impl Jail {
                     ))),
                     Some(_) => Ok(real),
                 }
+            }
+        }
+    }
+
+    /// Whether a resolved path is itself what was granted. A program may
+    /// change what is in a place, and not take the place away.
+    fn is_granted_root(&self, real: &Path) -> bool {
+        match self {
+            Jail::Scope(sc, fs) => sc.root(&**fs).is_ok_and(|root| root == real),
+            Jail::Places(places, fs, claims) => {
+                let claimed = claims.lock().unwrap_or_else(|e| e.into_inner());
+                places
+                    .places
+                    .iter()
+                    .filter_map(|place| places.real(&**fs, &place.path).ok())
+                    .chain(claimed.iter().map(|(root, _)| root.clone()))
+                    .any(|root| root.starts_with(real))
             }
         }
     }
@@ -821,6 +854,13 @@ struct PathArgs {
 }
 
 #[derive(Debug, Deserialize)]
+struct MoveArgs {
+    from: String,
+    /// The new path in full, the name included.
+    to: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct ClaimArgs {
     path: String,
     /// [`ACCESS_READ`] (the default), [`ACCESS_WRITE`] or
@@ -907,7 +947,9 @@ impl Connector for FsConnector {
         };
         // A read-only scope refuses a writing call for what it is, before
         // it reads what the call names. Places decide per path, in `locate`.
-        if let (Jail::Scope(sc, _), "fs/write" | "fs/remove") = (&jail, call) {
+        if let (Jail::Scope(sc, _), "fs/write" | "fs/remove" | "fs/move" | "fs/mkdir") =
+            (&jail, call)
+        {
             if !sc.writable() {
                 return Err(CallError::new(format!(
                     "'{call}' needs access = \"{ACCESS_READWRITE}\"; this scope is read-only"
@@ -990,6 +1032,61 @@ impl Connector for FsConnector {
                     .map_err(|e| CallError::new(format!("'{}': {e}", a.path)))?;
                 Ok(rmpv::Value::Nil)
             }
+            // A move never replaces anything, so holding `fs/move` and not
+            // `fs/write` or `fs/remove` cannot lose a file.
+            "fs/move" => {
+                let a: MoveArgs = rmpv::ext::from_value(need_args("{from, to}")?)
+                    .map_err(|e| CallError::new(format!("{call} args: {e}")))?;
+                let from = jail.locate(call, &a.from, true, true)?;
+                let to = jail.locate(call, &a.to, true, false)?;
+                if jail.is_granted_root(&from) {
+                    return Err(CallError::denied(format!(
+                        "'{}' is what was granted, and it stays where it is",
+                        a.from
+                    )));
+                }
+                if to != from && to.starts_with(&from) {
+                    return Err(CallError::new(format!(
+                        "'{}' is inside '{}', and a directory does not go into itself",
+                        a.to, a.from
+                    )));
+                }
+                fs.rename(&from, &to).map_err(|e| {
+                    CallError::new(match e.kind() {
+                        std::io::ErrorKind::AlreadyExists => {
+                            format!("'{}' is already there, and a move replaces nothing", a.to)
+                        }
+                        _ => format!("'{}' to '{}': {e}", a.from, a.to),
+                    })
+                })?;
+                Ok(rmpv::Value::Nil)
+            }
+            // One directory, in one that is there. Answers whether it made
+            // it: `false` when there already was one.
+            "fs/mkdir" => {
+                let a: PathArgs = rmpv::ext::from_value(need_args("{path}")?)
+                    .map_err(|e| CallError::new(format!("{call} args: {e}")))?;
+                let path = jail.locate(call, &a.path, true, false)?;
+                if let Ok(there) = fs.metadata(&path) {
+                    return if there.is_dir {
+                        Ok(false.into())
+                    } else {
+                        Err(CallError::new(format!("'{}' is a file", a.path)))
+                    };
+                }
+                if !path
+                    .parent()
+                    .is_some_and(|parent| fs.metadata(parent).is_ok_and(|m| m.is_dir))
+                {
+                    return Err(CallError::new(format!(
+                        "'{}': make the directory it goes in first",
+                        a.path
+                    )));
+                }
+                fs.create_dir_all(&path)
+                    .map_err(|e| CallError::new(format!("'{}': {e}", a.path)))?;
+                Ok(true.into())
+            }
             "fs/stat" => {
                 let a: PathArgs = rmpv::ext::from_value(need_args("{path}")?)
                     .map_err(|e| CallError::new(format!("{call} args: {e}")))?;
@@ -1008,7 +1105,7 @@ impl Connector for FsConnector {
             }
             other => Err(CallError::new(format!(
                 "the fs connector answers 'fs/read', 'fs/write', 'fs/list', 'fs/remove', \
-                 'fs/stat' and 'fs/claim'; '{other}' is none of them"
+                 'fs/move', 'fs/mkdir', 'fs/stat' and 'fs/claim'; '{other}' is none of them"
             ))),
         }
     }

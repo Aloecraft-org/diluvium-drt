@@ -397,7 +397,8 @@ fn plugin_name(path: &std::path::Path) -> String {
     }
 }
 
-/// Wire the `plugins` block: one entry per family, each naming a manifest.
+/// Wire the `plugins` block: one entry per family, each naming a manifest
+/// or left to the plugin beside `drt`.
 ///
 /// Read at load, not at first call. A manifest that is missing, malformed,
 /// or describes something this host cannot serve is a refusal here, while
@@ -408,12 +409,7 @@ fn wire_plugins(config: &RootConfig, registry: &mut Registry) -> Result<(), Stri
     check_plugin_names(config)?;
     for (family, wiring) in &config.plugins {
         let path = std::path::Path::new(&wiring.manifest);
-        let bytes = std::fs::read(path).map_err(|e| {
-            format!(
-                "the plugin '{family}' names the manifest '{}', which cannot be read: {e}",
-                wiring.manifest
-            )
-        })?;
+        let bytes = drt_plugin::installed::manifest_of(family, &wiring.manifest)?;
         let manifest = drt_plugin::manifest::Manifest::parse(&bytes)
             .and_then(|m| {
                 // The deployment's numbers over the publisher's, refused
@@ -435,10 +431,20 @@ fn wire_plugins(config: &RootConfig, registry: &mut Registry) -> Result<(), Stri
             return Err(format!(
                 "config wires the plugin at '{}' as '{family}', and its manifest calls \
                  itself '{}'; one of the two is a typo",
-                wiring.manifest, manifest.family
+                if wiring.manifest.is_empty() {
+                    format!("{}{family}", drt_plugin::installed::PREFIX)
+                } else {
+                    wiring.manifest.clone()
+                },
+                manifest.family
             ));
         }
-        let connector = drt_plugin::connector::PluginConnector::new(plugin_name(path), manifest)?;
+        let name = if wiring.manifest.is_empty() {
+            family.clone()
+        } else {
+            plugin_name(path)
+        };
+        let connector = drt_plugin::connector::PluginConnector::new(name, manifest)?;
         registry
             .wire(family.clone(), Arc::new(connector), wiring.scope.clone())
             .map_err(|e| e.to_string())?;

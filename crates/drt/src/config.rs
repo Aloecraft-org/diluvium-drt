@@ -162,7 +162,7 @@ fn resolve_manifests(config: &mut RootConfig, path: &Path) {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     for wiring in config.plugins.values_mut() {
         let manifest = Path::new(&wiring.manifest);
-        if manifest.is_absolute() {
+        if wiring.manifest.is_empty() || manifest.is_absolute() {
             continue;
         }
         wiring.manifest = dir.join(manifest).to_string_lossy().into_owned();
@@ -352,7 +352,11 @@ mod tests {
     #[test]
     fn a_relative_manifest_resolves_against_the_config() {
         let mut c = RootConfig::default();
-        for (family, manifest) in [("greet", "greeter.plugin.json"), ("far", "/opt/far.json")] {
+        for (family, manifest) in [
+            ("greet", "greeter.plugin.json"),
+            ("far", "/opt/far.json"),
+            ("beside", ""),
+        ] {
             c.plugins.insert(
                 family.to_string(),
                 drt_config::PluginWiring {
@@ -369,6 +373,7 @@ mod tests {
                 .into_owned()
         );
         assert_eq!(c.plugins["far"].manifest, "/opt/far.json");
+        assert_eq!(c.plugins["beside"].manifest, "", "left for the loader");
     }
 
     fn resolved(program: &str, config: &str) -> String {
