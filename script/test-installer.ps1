@@ -14,6 +14,8 @@ $ErrorActionPreference = 'Stop'
 
 $Script = Join-Path (Split-Path -Parent $PSScriptRoot) 'install.ps1'
 $Name = 'drt'
+# v1.1.0 on, each release carries one plugin.
+$PluginAsset = 'drt_plugin_echo_windows_x86_64.exe'
 $Assets = @('drt_windows_x86_64.exe')
 
 # ---------------------------------------------------------------- depth: the fixture
@@ -31,7 +33,7 @@ function Release([string]$tag) {
     $d = Join-Path $M $tag
     New-Item -ItemType Directory -Force -Path $d | Out-Null
     $sums = @()
-    foreach ($a in $Assets) {
+    foreach ($a in $Assets + @(if ($tag -ne 'v1.0.0') { $PluginAsset })) {
         $f = Join-Path $d $a
         Copy-Item $Fake $f
         [IO.File]::AppendAllText($f, $tag)
@@ -57,7 +59,7 @@ foreach ($a in $Assets) { [IO.File]::AppendAllText((Join-Path $M "v1.0.1\$a"), '
 
 $env:DRT_MIRROR = ([Uri]$M).AbsoluteUri
 $env:DRT_RELEASE_LOG = ([Uri](Join-Path $T 'release-log')).AbsoluteUri
-Remove-Item Env:DRT_VERSION, Env:DRT_PREFIX, Env:DRT_SLIM -ErrorAction SilentlyContinue
+Remove-Item Env:DRT_VERSION, Env:DRT_PREFIX, Env:DRT_SLIM, Env:DRT_PLUGINS -ErrorAction SilentlyContinue
 $P = Join-Path $T 'prefix'
 
 function Stamp([string]$mode, [string]$tag) {
@@ -141,6 +143,16 @@ try {
     if (-not (Test-Path (Join-Path $P "share\$Name"))) { Ok 'remove with no version removes all' } else { Bad 'remove with no version removes all' }
     $user = [Environment]::GetEnvironmentVariable('Path', 'User')
     if (-not $user -or ($user -split ';') -notcontains (Join-Path $P 'bin')) { Ok 'and takes bin off the PATH' } else { Bad 'and takes bin off the PATH' }
+
+    $PP = Join-Path $T 'plugins'
+    $plugin = Join-Path $PP 'bin\drt-plugin-echo.exe'
+    Step $Script --prefix $PP --plugin echo
+    if (Test-Path $plugin) { Ok '--plugin installs one beside the binary' } else { Bad '--plugin installs one beside the binary' }
+    FailsWith 'a release without the plugin refuses' (Run $Script --prefix $PP --plugin=echo -r v1.0.0) "has no plugin 'echo'"
+    FailsWith "a plugin's name is a name" (Run $Script --prefix $PP --plugin ../echo) "not a plugin's name"
+    Step $Script --prefix $PP install dev
+    if (-not (Test-Path $plugin)) { Ok 'an install that names none has none' } else { Bad 'an install that names none has none' }
+    Step $Script --prefix $PP remove
 
     $here = Join-Path $T 'here'
     New-Item -ItemType Directory -Path $here | Out-Null

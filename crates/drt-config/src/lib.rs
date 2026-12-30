@@ -353,7 +353,10 @@ pub struct ConnectorWiring {
 #[serde(deny_unknown_fields)]
 pub struct PluginWiring {
     /// The `<name>.plugin.json` that describes this plugin, resolved the
-    /// way every other path in a config is.
+    /// way every other path in a config is. Left out, the plugin is the
+    /// `drt-plugin-<family>` beside the running `drt`, where `install.sh
+    /// --plugin <family>` puts it, and it is asked for its manifest.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub manifest: String,
     /// The wiring scope handed over, if any. Absent is the C host's
     /// behaviour: no scope at all.

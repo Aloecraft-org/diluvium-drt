@@ -51,6 +51,28 @@ pub trait Backend: Send + Sync {
     /// The names in a directory, sorted.
     fn read_dir(&self, path: &Path) -> io::Result<Vec<String>>;
     fn remove_file(&self, path: &Path) -> io::Result<()>;
+    /// Move what is at `from` to `to`, where nothing may be: something
+    /// there is `AlreadyExists`, and it is left alone. The default is for a
+    /// backend with no move of its own, and moves only files.
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        if self.metadata(to).is_ok() {
+            return Err(taken(to));
+        }
+        if self.metadata(from)?.is_dir {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this filesystem cannot move a directory",
+            ));
+        }
+        self.write(to, &self.read(from)?, false)?;
+        self.remove_file(from)
+    }
+    /// Is this path itself a symlink, whatever it leads to? A link whose
+    /// target is missing does not canonicalize, and writing to it makes the
+    /// target, so a jail has to ask. `false` where there are no links.
+    fn is_symlink(&self, _path: &Path) -> bool {
+        false
+    }
     /// Make a directory and every directory above it. Already existing is
     /// success, as `std::fs::create_dir_all` has it: a root's layout is
     /// created idempotently and every caller would otherwise carry the same
@@ -63,6 +85,34 @@ pub trait Backend: Send + Sync {
     /// deployment that is not deployed has already achieved what it was
     /// asked for.
     fn remove_dir_all(&self, path: &Path) -> io::Result<()>;
+}
+
+fn taken(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        format!("something is already at {}", path.display()),
+    )
+}
+
+/// Move a file to another disk: a copy, then the original goes.
+/// `create_new` keeps the promise that nothing is replaced, and a copy that
+/// did not finish is taken back.
+fn across(from: &Path, to: &Path) -> io::Result<()> {
+    let mut source = std::fs::File::open(from)?;
+    let mut copy = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)?;
+    let done = io::copy(&mut source, &mut copy)
+        .and_then(|_| copy.sync_all())
+        .and_then(|_| std::fs::set_permissions(to, source.metadata()?.permissions()))
+        .and_then(|_| {
+            drop((source, copy));
+            std::fs::remove_file(from)
+        });
+    done.inspect_err(|_| {
+        let _ = std::fs::remove_file(to);
+    })
 }
 
 // depth: the std backend, which is the trait with the names filled in
@@ -113,6 +163,37 @@ impl Backend for StdFs {
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
         std::fs::remove_file(path)
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        // `std::fs::rename` replaces what is at `to`. A hard link refuses in
+        // the same step that would have replaced it, so a file saved there a
+        // moment ago is safe. Directories, and disks without hard links, get
+        // the look first and the rename after.
+        if std::fs::symlink_metadata(to).is_ok() {
+            return Err(taken(to));
+        }
+        if std::fs::metadata(from)?.is_file() {
+            match std::fs::hard_link(from, to) {
+                Ok(()) => {
+                    return std::fs::remove_file(from).inspect_err(|_| {
+                        // It could not leave where it was, so it has not moved.
+                        let _ = std::fs::remove_file(to);
+                    });
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(taken(to)),
+                Err(_) => {}
+            }
+            return match std::fs::rename(from, to) {
+                Err(e) if e.kind() == io::ErrorKind::CrossesDevices => across(from, to),
+                done => done,
+            };
+        }
+        std::fs::rename(from, to)
+    }
+
+    fn is_symlink(&self, path: &Path) -> bool {
+        std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
     }
 
     fn create_dir_all(&self, path: &Path) -> io::Result<()> {
@@ -360,6 +441,38 @@ impl Backend for MemFs {
             .map(|_| ())
             .ok_or_else(|| not_found(path))
     }
+
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let mut st = self.lock();
+        let (from, to) = (st.absolute(from), st.absolute(to));
+        if st.is_dir(&to) || st.files.contains_key(&to) {
+            return Err(taken(&to));
+        }
+        let parent = to.parent().map(Path::to_path_buf).unwrap_or_default();
+        if !st.is_dir(&parent) {
+            return Err(not_found(&parent));
+        }
+        if let Some(bytes) = st.files.remove(&from) {
+            st.files.insert(to, bytes);
+            return Ok(());
+        }
+        if !st.is_dir(&from) {
+            return Err(not_found(&from));
+        }
+        // By whole components, for `remove_dir_all`'s reason.
+        let moved = |path: &PathBuf| match path.strip_prefix(&from) {
+            Ok(rest) if rest.as_os_str().is_empty() => to.clone(),
+            Ok(rest) => to.join(rest),
+            Err(_) => path.clone(),
+        };
+        st.dirs = st.dirs.iter().map(moved).collect();
+        st.files = std::mem::take(&mut st.files)
+            .into_iter()
+            .map(|(path, bytes)| (moved(&path), bytes))
+            .collect();
+        Ok(())
+    }
+
     fn create_dir_all(&self, path: &Path) -> io::Result<()> {
         let mut st = self.lock();
         let abs = st.absolute(path);
@@ -488,6 +601,42 @@ mod tests {
 
     /// Removing a tree takes what is under it and nothing that merely
     /// shares a name prefix.
+    #[test]
+    fn a_page_directory_moves_whole_and_replaces_nothing() {
+        let fs = MemFs::new();
+        fs.create_dir_all(Path::new("/work/deep")).unwrap();
+        fs.create_dir_all(Path::new("/workshop")).unwrap();
+        fs.write(Path::new("/work/deep/a"), b"a", false).unwrap();
+        fs.write(Path::new("/workshop/b"), b"b", false).unwrap();
+        let taken = fs.rename(Path::new("/work"), Path::new("/workshop"));
+        assert_eq!(taken.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        fs.rename(Path::new("/work"), Path::new("/done")).unwrap();
+        assert_eq!(fs.read(Path::new("/done/deep/a")).unwrap(), b"a");
+        assert_eq!(fs.read(Path::new("/workshop/b")).unwrap(), b"b");
+        assert!(fs.metadata(Path::new("/work")).is_err());
+        fs.rename(Path::new("/done/deep/a"), Path::new("/a"))
+            .unwrap();
+        assert_eq!(fs.read(Path::new("/a")).unwrap(), b"a");
+    }
+
+    /// The copy a move to another disk comes down to.
+    #[test]
+    fn a_copy_to_another_disk_replaces_nothing_and_takes_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        std::fs::write(&from, "new").unwrap();
+        std::fs::write(&to, "old").unwrap();
+        assert_eq!(
+            across(&from, &to).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(std::fs::read(&to).unwrap(), b"old");
+        std::fs::remove_file(&to).unwrap();
+        across(&from, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"new");
+        assert!(!from.exists());
+    }
+
     #[test]
     fn removing_a_directory_tree_is_component_wise() {
         let fs = MemFs::new();

@@ -53,6 +53,11 @@ pub mod channel;
 #[cfg(any(unix, windows))]
 pub mod connector;
 pub mod frame;
+/// The plugin beside `drt`, for a wiring that names no manifest.
+///
+/// Native only, for `spawn`'s reason: it starts a program.
+#[cfg(any(unix, windows))]
+pub mod installed;
 pub mod manifest;
 /// The plugin's side: obtain the stream the host offered, answer calls.
 ///

@@ -26,6 +26,7 @@ set -eu
 usage() {
     cat <<EOF
 usage: $SELF [command] [--version VERSION] [--prefix DIR] [--slim]
+       [--plugin NAME[,NAME]]
 
   (none)            $(mode_says)
   install [VERSION] install VERSION, or the default above, and use it
@@ -48,12 +49,15 @@ usage: $SELF [command] [--version VERSION] [--prefix DIR] [--slim]
   --prefix DIR      install under DIR/bin and DIR/share/drt
                     (default /usr/local if writable, else ~/.local)
   --slim            the slim profile
+  --plugin NAME     install the plugin NAME beside drt, where a config's
+                    "plugins": {"NAME": {}} finds it; again, or with
+                    commas, for more. Given on each install that wants it.
 
 An install puts drt in DIR/bin, with tab completion for bash, zsh and
 fish under DIR/share, for releases that have 'drt completions'.
 
-Env: DRT_VERSION, DRT_PREFIX, DRT_SLIM=1, DRT_MIRROR and DRT_RELEASE_LOG
-(file:// URLs work).
+Env: DRT_VERSION, DRT_PREFIX, DRT_SLIM=1, DRT_PLUGINS, DRT_MIRROR and
+DRT_RELEASE_LOG (file:// URLs work).
 
 Piped from curl, a command goes after 'sh -s --':
   curl -fsSL https://diluvium.aloecraft.org/start-drt | sh -s -- list
@@ -84,6 +88,9 @@ ALIASES=
 SHELLS="bash zsh fish"
 PREFIX="${DRT_PREFIX:-}"
 SLIM="${DRT_SLIM:-0}"
+# Plugins to install beside the binary, by name, with commas or spaces
+# between. Each is a release asset of its own, drt_plugin_<name>_<target>.
+PLUGINS="${DRT_PLUGINS:-}"
 
 # Fan-out: the command picks the action.
 dispatch() {
@@ -103,7 +110,8 @@ dispatch() {
 
 # The files a release carries for this platform, one per line:
 # <installed name> <asset> [<the asset's older name>]. The first line is
-# required; any after it are optional extras.
+# required; any after it are optional extras, but for the plugins, which
+# are there because someone named them.
 platform() {
     case "$(uname -s)" in
         Linux)  os=linux ;;
@@ -127,6 +135,11 @@ platform() {
     else
         WANT="drt drt_${os}_${arch}${libc} drt_${old_os}_${arch}"
     fi
+    for plugin in $(printf '%s' "$PLUGINS" | tr ',' ' '); do
+        case "$plugin" in *[!a-z0-9-]*) die "not a plugin's name: $plugin" ;; esac
+        WANT="$WANT
+drt-plugin-$plugin drt_plugin_${plugin}_${os}_${arch}${libc}"
+    done
 }
 
 # Where a shell looks for the completion of command $3, under prefix $1.
@@ -181,6 +194,8 @@ while [ $# -gt 0 ]; do
         --prefix)   [ $# -gt 1 ] || die "--prefix needs a directory"; PREFIX="$2"; shift ;;
         --prefix=*) PREFIX="${1#*=}" ;;
         --slim)     SLIM=1 ;;
+        --plugin)   [ $# -gt 1 ] || die "--plugin needs a name"; PLUGINS="$PLUGINS $2"; shift ;;
+        --plugin=*) PLUGINS="$PLUGINS ${1#*=}" ;;
         -h|--help)  usage; exit 0 ;;
         -*)         die "unknown option: $1 (try --help)" ;;
         *)
@@ -312,6 +327,8 @@ download() {
             chmod +x "$dir/$extra"; verify "$dir/$extra" "$asset"
         elif [ -n "$alt" ] && fetch "$SOURCE/$alt" "$dir/$extra"; then
             chmod +x "$dir/$extra"; verify "$dir/$extra" "$alt"
+        elif [ "${extra#drt-plugin-}" != "$extra" ]; then
+            die "$TAG has no plugin '${extra#drt-plugin-}' for this machine ($asset)"
         else
             say "note: $TAG has no $asset"
         fi

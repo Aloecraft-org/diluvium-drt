@@ -44,3 +44,4 @@ required-features = []
 
 [dev-dependencies]
 pollster = "0.4"
+tempfile = "3"

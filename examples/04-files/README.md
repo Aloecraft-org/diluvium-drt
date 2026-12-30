@@ -50,8 +50,9 @@ directory is left as it was found and the output is the same every time.
 
 ## What it teaches
 
-**`access` decides which verbs exist.** `readwrite` wires all four; `read`
-wires `fs/read` and `fs/list`, and the other two refuse by name. It defaults
+**`access` decides which verbs exist.** `readwrite` wires all four, and
+`fs/move` and `fs/mkdir` with them; `read` wires `fs/read` and `fs/list`,
+and the others refuse by name. It defaults
 to `read`, and it is checked first — which is why `fs/write big.txt` reports
 the read-only scope in the second run rather than the size cap.
 
