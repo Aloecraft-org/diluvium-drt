@@ -736,3 +736,21 @@ regions, localhost.run one set at three.
 
 Not tested: what happens at Pinggy's 60 minutes, and localhost.run
 changing a connected tunnel's address.
+
+## 2026-12-29, crypto: tokens from other issuers (for a Discofetch thread)
+
+Plan: the owner is adopting Rauthy as Discofetch's login service. Its
+tokens were refused by `crypto/jwt_verify {token, jwks}` with `alg`,
+because the header was compared byte for byte with DRT's own. Read the
+header on the `jwks` path only, and refuse anything but the one thing it
+may say.
+
+Done: `IssuerHeader` in `connectors/crypto`, `changelog.d/
+crypto-other-issuers.yaml`. The test that pinned the old refusal of a
+reordered header is replaced by three. A token from a local Rauthy 0.38.5
+verified against its own four-key JWKS.
+
+Open, for the owner: this loosens a rule that was chosen on purpose, so
+the pull request waits for him and is not in the merge queue. The answer
+does not say which `typ` a token had; a program that must tell an access
+token from an ID token reads it from the claims.
