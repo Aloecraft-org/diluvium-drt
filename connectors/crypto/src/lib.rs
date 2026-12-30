@@ -49,9 +49,10 @@
 //!
 //! ## The JWT decisions, because the mistakes here are famous
 //!
-//! - The header is **rebuilt, never read**. `jwt_verify` decodes the header
-//!   segment for one member, `kid`; looks that label up for the caller;
-//!   rebuilds the header that key would produce; and compares the segment
+//! - Under this host's own keys the header is **rebuilt, never read**
+//!   (another issuer's is another case: "jwks", below). `jwt_verify`
+//!   decodes the header segment for one member, `kid`; looks that label
+//!   up for the caller; rebuilds the header that key would produce; and compares the segment
 //!   against it byte-wise. `alg` is never read out of a token, so there is
 //!   no header field a token can set to change how it is checked — that
 //!   closes alg-confusion (`alg:none`, `alg:RS256`) structurally, and a
@@ -143,14 +144,20 @@
 //!   jwks}` checks against those keys and **only** those: the host's own
 //!   keys and labels are not consulted, so which keys count is the
 //!   caller's explicit choice, never a fall-through.
-//! - **The same header rule.** The token must name a `kid`; the one key in
-//!   the set with that `kid` that is an Ed25519 OKP key (`alg`, if given,
-//!   `EdDSA`; `use`, if given, `sig`) is taken, the header that key's
-//!   tokens carry is rebuilt and compared byte for byte, and the strict
-//!   Ed25519 check runs before the payload is parsed. A key of another
-//!   type in the set is skipped, since a JWKS may serve other consumers; a
-//!   `kid` two usable keys share matches neither. A token's `alg` is still
-//!   never read.
+//! - **The header is read here, and can only say one thing.** Another
+//!   issuer orders and spaces its header as its own library does, so there
+//!   are no bytes to rebuild. It is an object of `alg`, `kid` and
+//!   optionally `typ`, each a string, once, and nothing else: `alg` is
+//!   `EdDSA`, `typ` is `JWT` or `at+jwt` (RFC 9068's access token). So
+//!   `crit`, `jwk`, `jku` or a second `kid` refuses the token. `alg` is
+//!   checked and never followed: every key here is Ed25519, and no header
+//!   can name another way to use one.
+//! - **The key is chosen by `kid`.** The one key in the set with the
+//!   token's `kid` that is an Ed25519 OKP key (`alg`, if given, `EdDSA`;
+//!   `use`, if given, `sig`) is taken, and the strict Ed25519 check runs
+//!   before the payload is parsed. A key of another type in the set is
+//!   skipped, since a JWKS may serve other consumers; a `kid` two usable
+//!   keys share matches neither.
 //! - **Passing keys in is not a bypass.** Public keys are not secret, and a
 //!   program that hands in a key of its own choosing fools only itself:
 //!   the answer is a verdict for that program, not a credential anyone
@@ -1185,7 +1192,8 @@ fn header_with_kid_b64(prefix: &str, name: &str) -> String {
 }
 
 /// The `kid` a token's header segment names, if it names one as a string.
-/// This is the **only** thing ever read out of a header: it selects which
+/// Under the host's own keys this is the **only** thing read out of a
+/// header ([`IssuerHeader`] is the `jwks` path's): it selects which
 /// key to look up, and the header is then rebuilt from that key and
 /// compared whole. A segment that does not decode, or decodes to something
 /// other than an object, or carries no string `kid`, names nothing —
@@ -1196,6 +1204,32 @@ fn header_kid(segment: &str) -> Option<String> {
         return None;
     };
     members.get("kid")?.as_str().map(str::to_string)
+}
+
+/// All that another issuer's header may hold (the module notes, "jwks").
+/// serde refuses a member that is not here and one given twice.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IssuerHeader {
+    alg: String,
+    #[serde(rename = "kid")]
+    _kid: String,
+    #[serde(default = "typ_jwt")]
+    typ: String,
+}
+
+fn typ_jwt() -> String {
+    "JWT".to_string()
+}
+
+/// Whether a header segment is one an EdDSA token of another issuer may
+/// carry, whatever the order and spacing of its members.
+fn issuer_header_ok(segment: &str) -> bool {
+    B64URL
+        .decode(segment)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<IssuerHeader>(&bytes).ok())
+        .is_some_and(|h| h.alg == "EdDSA" && matches!(h.typ.as_str(), "JWT" | "at+jwt"))
 }
 
 /// The JWT key a name resolves to for `caller`: a configured signing key,
@@ -1487,7 +1521,7 @@ fn do_jwt_verify_jwks(args: Option<&rmpv::Value>) -> CallResult {
     let (Some(key), None) = (found.next(), found.next()) else {
         return verify_fail("kid");
     };
-    if header != header_with_kid_b64(JWT_HEADER_EDDSA_KID_PREFIX, &kid) {
+    if !issuer_header_ok(header) {
         return verify_fail("alg");
     }
     if !eddsa_signature_ok(key, &token.as_bytes()[..dot2], &token[dot2 + 1..]) {

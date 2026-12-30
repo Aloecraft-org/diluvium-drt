@@ -30,14 +30,18 @@ fn map(entries: Vec<(&str, rmpv::Value)>) -> rmpv::Value {
     )
 }
 
-/// A PKCS#8 PEM for a raw Ed25519 secret (RFC 8410's fixed prefix).
-fn pem(secret: [u8; 32]) -> String {
+/// A raw Ed25519 secret as PKCS#8 (RFC 8410's fixed prefix), and as PEM.
+fn der(secret: [u8; 32]) -> Vec<u8> {
     let mut der = vec![
         0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
         0x20,
     ];
     der.extend_from_slice(&secret);
-    let b64 = base64::engine::general_purpose::STANDARD.encode(der);
+    der
+}
+
+fn pem(secret: [u8; 32]) -> String {
+    let b64 = base64::engine::general_purpose::STANDARD.encode(der(secret));
     format!("-----BEGIN PRIVATE KEY-----\n{b64}\n-----END PRIVATE KEY-----\n")
 }
 
@@ -207,20 +211,40 @@ fn another_key_under_the_same_kid_and_a_swapped_payload_fail_the_signature() {
     assert_eq!(reason(&v), "signature");
 }
 
-/// The header is rebuilt from the key, never read for `alg`: an HS256 or
-/// `none` header naming the kid, a header with its members reordered (what
-/// some libraries write), and a header naming no kid all fail before the
-/// signature is looked at.
+/// A header says EdDSA and names its key, and nothing more. Any other
+/// `alg` or `typ`, a member that would change the check or the key, and a
+/// member given twice all fail before the signature is looked at, though
+/// each of these is signed by the issuer's own secret.
 #[test]
-fn the_header_is_rebuilt_from_the_key_and_alg_is_never_read() {
+fn a_header_that_says_anything_else_is_refused() {
     let issuer = issuer_scope("session-1", ISSUER);
     let set = || jwks(vec![jwk(&issuer, "session-1")]);
     let payload = format!(r#"{{"sub":"mallory","exp":{}}}"#, now() + 600);
     for (header, why) in [
         (r#"{"alg":"HS256","typ":"JWT","kid":"session-1"}"#, "alg"),
         (r#"{"alg":"none","typ":"JWT","kid":"session-1"}"#, "alg"),
-        (r#"{"typ":"JWT","alg":"EdDSA","kid":"session-1"}"#, "alg"),
+        (r#"{"alg":"eddsa","typ":"JWT","kid":"session-1"}"#, "alg"),
+        (r#"{"typ":"JWT","kid":"session-1"}"#, "alg"),
+        (r#"{"alg":["EdDSA"],"kid":"session-1"}"#, "alg"),
+        (
+            r#"{"alg":"EdDSA","typ":"dpop+jwt","kid":"session-1"}"#,
+            "alg",
+        ),
+        (r#"{"alg":"EdDSA","typ":null,"kid":"session-1"}"#, "alg"),
+        (
+            r#"{"alg":"EdDSA","kid":"session-1","crit":["b64"],"b64":false}"#,
+            "alg",
+        ),
+        (
+            r#"{"alg":"EdDSA","kid":"session-1","jku":"https://evil.example"}"#,
+            "alg",
+        ),
+        (r#"{"alg":"EdDSA","kid":"session-1","jwk":{}}"#, "alg"),
+        (r#"{"alg":"none","alg":"EdDSA","kid":"session-1"}"#, "alg"),
+        (r#"{"alg":"EdDSA","kid":"other","kid":"session-1"}"#, "alg"),
+        (r#"{"alg":"EdDSA","kid":"session-1"} x"#, "kid"),
         (r#"{"alg":"EdDSA","typ":"JWT"}"#, "kid"),
+        (r#"{"alg":"EdDSA","kid":7}"#, "kid"),
     ] {
         let v = verify(
             &verify_only_scope(),
@@ -230,14 +254,61 @@ fn the_header_is_rebuilt_from_the_key_and_alg_is_never_read() {
         .unwrap();
         assert_eq!(reason(&v), why, "{header}");
     }
-    // The exact header, signed by the issuer's secret, does verify: the
-    // refusals above were for the header, not the signature.
-    let ok = forge(
-        ISSUER,
+}
+
+/// Another issuer's library orders and spaces the header its own way, and
+/// marks an access token `at+jwt` (RFC 9068). Each verifies under the
+/// issuer's key and under no other.
+#[test]
+fn another_librarys_header_verifies_whatever_its_order() {
+    let issuer = issuer_scope("session-1", ISSUER);
+    let set = || jwks(vec![jwk(&issuer, "session-1")]);
+    let payload = format!(r#"{{"sub":"alice","exp":{}}}"#, now() + 600);
+    for header in [
         r#"{"alg":"EdDSA","typ":"JWT","kid":"session-1"}"#,
-        &payload,
-    );
-    assert!(valid(&verify(&verify_only_scope(), &ok, set()).unwrap()));
+        r#"{"typ":"JWT","alg":"EdDSA","kid":"session-1"}"#,
+        // Rauthy's access token.
+        r#"{"alg":"EdDSA","kid":"session-1","typ":"at+jwt"}"#,
+        r#"{"alg": "EdDSA", "kid": "session-1"}"#,
+    ] {
+        let v = |secret| {
+            verify(
+                &verify_only_scope(),
+                &forge(secret, header, &payload),
+                set(),
+            )
+            .unwrap()
+        };
+        assert!(valid(&v(ISSUER)), "{header}");
+        assert_eq!(reason(&v(OTHER)), "signature", "{header}");
+    }
+
+    // One from a library that shares no code with this crate.
+    let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::EdDSA);
+    header.kid = Some("session-1".into());
+    let token = jsonwebtoken::encode(
+        &header,
+        &serde_json::json!({"sub": "alice", "exp": now() + 600}),
+        &jsonwebtoken::EncodingKey::from_ed_der(&der(ISSUER)),
+    )
+    .unwrap();
+    assert!(valid(&verify(&verify_only_scope(), &token, set()).unwrap()));
+}
+
+/// The host's own keys keep the stricter rule: the same reordered header,
+/// checked without `jwks`, is refused.
+#[test]
+fn without_jwks_the_header_is_still_compared_whole() {
+    let issuer = issuer_scope("session-1", ISSUER);
+    let payload = format!(r#"{{"sub":"alice","exp":{}}}"#, now() + 600);
+    let header = r#"{"typ":"JWT","alg":"EdDSA","kid":"session-1"}"#;
+    let v = call(
+        &issuer,
+        "crypto/jwt_verify",
+        map(vec![("token", forge(ISSUER, header, &payload).into())]),
+    )
+    .unwrap();
+    assert_eq!(reason(&v), "alg");
 }
 
 /// The host owns the time: an expired token and one with no integer `exp`
