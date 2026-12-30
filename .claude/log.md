@@ -718,3 +718,59 @@ Done: `connect_to` on a `rest` allow entry, honoured by `ws` and `kv`,
 which share the scope. `changelog.d/rest-connect-to.yaml`. Three tests in
 `connectors/rest`. Not tested here: a real quick tunnel, which a cloud
 session may not open.
+
+## 2026-12-29, plugins/sshtunnel (asked for by the owner in a Discofetch thread)
+
+Plan: Cloudflare took 5 to 17 minutes that day to publish a new quick
+tunnel's name. The owner asked for Pinggy and localhost.run as plugins
+beside `plugins/cloudflare`. Both are "connect over SSH and forward a
+port", so: one plugin, one table entry per service.
+
+Done: `plugins/sshtunnel`, its line and fixture in
+`script/plugin-smoke.sh`, `changelog.d/plugin-sshtunnel.yaml`. Eight tests
+against a stand-in SSH service, two through the channel. On a GitHub
+runner under drt v0.8.1-dev.100, three tunnels each with the real
+services: Pinggy's first answer after 1.5 to 2.3 s, localhost.run's after
+2.9 to 5.7 s. Pinggy showed one host key at five addresses in different
+regions, localhost.run one set at three.
+
+Not tested: what happens at Pinggy's 60 minutes, and localhost.run
+changing a connected tunnel's address.
+
+## 2026-12-29, fs/move, fs/mkdir and plugins beside drt (asked for by the owner in a Discofetch thread)
+
+Plan: programs that sort a person's files need to move them and make
+folders, and could only copy and delete. Two gaps found on the way: a
+write followed a link out of the grant, and a plugin had to be downloaded
+by hand and named by full path.
+
+Done: `fs/move` and `fs/mkdir` over every backend, neither replacing
+anything; the jail resolves a link at the final name before writing;
+`--plugin` in both install scripts; `manifest` optional in a `plugins`
+entry (`crates/drt-plugin/src/installed.rs`).
+`changelog.d/fs-move.yaml`, `changelog.d/plugin-beside-drt.yaml`.
+
+Learned: a hard link then a remove is the one portable way to move a file
+that refuses in the same step it would have replaced. Directories, and
+disks without hard links, still look first and rename after.
+
+Not tested: a page's own filesystem object under `fs/move` (it takes the
+trait's default, files only), and a real release's `--plugin` download.
+
+## 2026-12-29, crypto: tokens from other issuers (for a Discofetch thread)
+
+Plan: the owner is adopting Rauthy as Discofetch's login service. Its
+tokens were refused by `crypto/jwt_verify {token, jwks}` with `alg`,
+because the header was compared byte for byte with DRT's own. Read the
+header on the `jwks` path only, and refuse anything but the one thing it
+may say.
+
+Done: `IssuerHeader` in `connectors/crypto`, `changelog.d/
+crypto-other-issuers.yaml`. The test that pinned the old refusal of a
+reordered header is replaced by three. A token from a local Rauthy 0.38.5
+verified against its own four-key JWKS.
+
+Open, for the owner: this loosens a rule that was chosen on purpose, so
+the pull request waits for him and is not in the merge queue. The answer
+does not say which `typ` a token had; a program that must tell an access
+token from an ID token reads it from the claims.

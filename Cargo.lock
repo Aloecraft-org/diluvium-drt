@@ -2066,6 +2066,7 @@ dependencies = [
  "rmpv",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.20",
 ]
 
@@ -2128,6 +2129,22 @@ dependencies = [
  "rmpv",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "drt-plugin-sshtunnel"
+version = "0.8.1"
+dependencies = [
+ "async-trait",
+ "drt-caps",
+ "drt-connector",
+ "drt-plugin",
+ "pollster",
+ "rand 0.10.2",
+ "rmpv",
+ "russh",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

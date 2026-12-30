@@ -1,0 +1,9 @@
+changed:
+  - |
+    `crypto/jwt_verify {token, jwks}` accepts the tokens other issuers
+    write. It compared a token's header byte for byte with the one DRT
+    writes, so a token from another library was refused with `alg`. With
+    `jwks`, the header may now hold its members in any order: `alg`
+    (`EdDSA`), `kid`, and optionally `typ` (`JWT`, or an access token's
+    `at+jwt`), each once and nothing else. A token checked under the
+    host's own keys keeps the byte-for-byte rule.

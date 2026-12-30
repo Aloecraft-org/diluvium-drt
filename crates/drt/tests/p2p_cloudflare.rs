@@ -235,5 +235,5 @@ fn no_plugin_wired() {
         .unwrap();
     let err = text(&out.stderr);
     assert!(!out.status.success(), "{err}");
-    assert!(err.contains("drt-plugin-cloudflare --manifest"), "{err}");
+    assert!(err.contains("install.sh --plugin cloudflare"), "{err}");
 }

@@ -136,6 +136,31 @@ fn escapes_are_refused_on_the_resolved_path() {
             err.contains("outside the granted scope"),
             "symlinked parent escaped: {err}"
         );
+
+        // A link at the name itself, which a write would follow: to a file
+        // outside, and to one not there yet, which the write would make.
+        let secret = outside.path().join("secret.txt");
+        let before = std::fs::read(&secret).unwrap();
+        let err = call(&sc, "fs/write", write_args("link", "x", false)).unwrap_err();
+        assert!(err.contains("outside the granted scope"), "{err}");
+        assert_eq!(std::fs::read(&secret).unwrap(), before);
+
+        let unmade = outside.path().join("unmade.txt");
+        std::os::unix::fs::symlink(&unmade, dir.path().join("dangling")).unwrap();
+        for (verb, args) in [
+            ("fs/write", write_args("dangling", "x", false)),
+            ("fs/mkdir", read_args("dangling")),
+        ] {
+            let err = call(&sc, verb, args).unwrap_err();
+            assert!(err.contains("a link to something"), "{verb}: {err}");
+        }
+        assert!(!unmade.exists());
+
+        // One that leads somewhere inside is followed, as it always was.
+        std::fs::write(dir.path().join("real.txt"), "old").unwrap();
+        std::os::unix::fs::symlink("real.txt", dir.path().join("inside")).unwrap();
+        call(&sc, "fs/write", write_args("inside", "new", false)).unwrap();
+        assert_eq!(std::fs::read(dir.path().join("real.txt")).unwrap(), b"new");
     }
 }
 
@@ -356,4 +381,75 @@ fn the_jail_holds_over_a_memory_backend() {
         )
         .unwrap_err();
     assert!(err.to_string().contains("cannot be resolved"), "{err}");
+}
+
+fn move_args(from: &str, to: &str) -> rmpv::Value {
+    rmpv::Value::Map(vec![("from".into(), from.into()), ("to".into(), to.into())])
+}
+
+#[test]
+fn a_directory_is_made_and_files_and_directories_move_into_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = |p: &str| dir.path().join(p);
+    let sc = scope(dir.path(), "readwrite", 65536);
+    std::fs::write(at("a.pdf"), "a").unwrap();
+    std::fs::create_dir(at("old")).unwrap();
+    std::fs::write(at("old/b.pdf"), "b").unwrap();
+
+    assert_eq!(
+        call(&sc, "fs/mkdir", read_args("Papers")).unwrap(),
+        rmpv::Value::from(true)
+    );
+    assert_eq!(
+        call(&sc, "fs/mkdir", read_args("Papers")).unwrap(),
+        rmpv::Value::from(false),
+        "it was already there"
+    );
+    let err = call(&sc, "fs/mkdir", read_args("a.pdf")).unwrap_err();
+    assert!(err.contains("is a file"), "{err}");
+    assert!(call(&sc, "fs/mkdir", read_args("x/y")).is_err());
+
+    call(&sc, "fs/move", move_args("a.pdf", "Papers/a.pdf")).unwrap();
+    call(&sc, "fs/move", move_args("old", "Papers/old")).unwrap();
+    assert!(!at("a.pdf").exists() && !at("old").exists());
+    assert_eq!(std::fs::read(at("Papers/a.pdf")).unwrap(), b"a");
+    assert_eq!(std::fs::read(at("Papers/old/b.pdf")).unwrap(), b"b");
+}
+
+#[test]
+fn a_move_replaces_nothing_and_stays_inside() {
+    let outer = tempfile::tempdir().unwrap();
+    let dir = outer.path().join("granted");
+    std::fs::create_dir_all(dir.join("full")).unwrap();
+    std::fs::create_dir(dir.join("empty")).unwrap();
+    std::fs::write(dir.join("a.txt"), "a").unwrap();
+    std::fs::write(dir.join("b.txt"), "b").unwrap();
+    let sc = scope(&dir, "readwrite", 65536);
+
+    for to in ["b.txt", "empty", "a.txt"] {
+        let err = call(&sc, "fs/move", move_args("a.txt", to)).unwrap_err();
+        assert!(err.contains("replaces nothing"), "{to}: {err}");
+    }
+    // An empty directory is what a plain rename would quietly replace.
+    let err = call(&sc, "fs/move", move_args("full", "empty")).unwrap_err();
+    assert!(err.contains("replaces nothing"), "{err}");
+    let err = call(&sc, "fs/move", move_args("full", "full/in")).unwrap_err();
+    assert!(err.contains("does not go into itself"), "{err}");
+    for (from, to) in [("a.txt", "../a.txt"), ("../granted", "x"), ("a.txt", "/x")] {
+        assert!(call(&sc, "fs/move", move_args(from, to)).is_err(), "{from}");
+    }
+    let err = call(&sc, "fs/move", move_args(".", "x")).unwrap_err();
+    assert!(err.contains("stays where it is"), "{err}");
+    assert!(call(&sc, "fs/move", move_args("gone.txt", "x")).is_err());
+    assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"a");
+    assert_eq!(std::fs::read(dir.join("b.txt")).unwrap(), b"b");
+
+    let read_only = scope(&dir, "read", 65536);
+    for (verb, args) in [
+        ("fs/move", move_args("a.txt", "c.txt")),
+        ("fs/mkdir", read_args("made")),
+    ] {
+        let err = call(&read_only, verb, args).unwrap_err();
+        assert!(err.contains("read-only"), "{verb}: {err}");
+    }
 }

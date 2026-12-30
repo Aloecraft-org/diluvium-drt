@@ -136,3 +136,22 @@ fn what_cannot_open_is_refused_at_startup_by_name() {
     let e = c.scope_type().validate(Some(&not_a_file)).unwrap_err();
     assert!(e.contains("volume file"), "{e}");
 }
+
+#[test]
+fn files_and_directories_move_in_a_volume() {
+    let dir = tempfile::tempdir().unwrap();
+    let sc = volume(&dir.path().join("app.fs"), "readwrite", &[]);
+    let c = FsConnector::new();
+    let moved = |from: &str, to: &str| {
+        rmpv::Value::Map(vec![("from".into(), from.into()), ("to".into(), to.into())])
+    };
+    call(&c, &sc, "fs/write", write("a.txt", "a")).unwrap();
+    call(&c, &sc, "fs/write", write("b.txt", "b")).unwrap();
+    call(&c, &sc, "fs/mkdir", path("docs")).unwrap();
+    call(&c, &sc, "fs/move", moved("a.txt", "docs/a.txt")).unwrap();
+    let e = call(&c, &sc, "fs/move", moved("b.txt", "docs/a.txt")).unwrap_err();
+    assert!(e.contains("replaces nothing"), "{e}");
+    call(&c, &sc, "fs/move", moved("docs", "papers")).unwrap();
+    let got = call(&c, &sc, "fs/read", path("papers/a.txt")).unwrap();
+    assert_eq!(got.as_slice().unwrap(), b"a");
+}

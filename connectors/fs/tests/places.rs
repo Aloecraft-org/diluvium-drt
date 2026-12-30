@@ -358,3 +358,59 @@ fn the_reply_for_an_ungranted_path_says_denied() {
         .contains("outside what this program"));
     assert_eq!(ask(3, "data/nope.txt").status, Status::Error);
 }
+
+fn moved(from: &str, to: &str) -> rmpv::Value {
+    rmpv::Value::Map(vec![("from".into(), from.into()), ("to".into(), to.into())])
+}
+
+#[test]
+fn a_move_needs_writing_at_both_ends() {
+    let dir = tree();
+    let fs = FsConnector::new();
+    let sc = places(dir.path(), &[("data", "read"), ("out", "readwrite")], &[]);
+    std::fs::write(dir.path().join("out/a.txt"), "a").unwrap();
+
+    denied(call(
+        &fs,
+        &sc,
+        "fs/move",
+        moved("data/in.txt", "out/in.txt"),
+    ));
+    denied(call(&fs, &sc, "fs/move", moved("out/a.txt", "data/a.txt")));
+    denied(call(&fs, &sc, "fs/move", moved("out/a.txt", "a.txt")));
+    denied(call(&fs, &sc, "fs/move", moved("secret.txt", "out/s.txt")));
+    denied(call(&fs, &sc, "fs/mkdir", path("data/new")));
+    denied(call(&fs, &sc, "fs/mkdir", path("new")));
+
+    call(&fs, &sc, "fs/mkdir", path("out/sorted")).unwrap();
+    call(&fs, &sc, "fs/move", moved("out/a.txt", "out/sorted/a.txt")).unwrap();
+    assert!(dir.path().join("out/sorted/a.txt").exists());
+}
+
+#[test]
+fn a_place_is_not_moved_out_from_under_its_grant() {
+    let dir = tree();
+    let fs = FsConnector::new();
+    let sc = places(
+        dir.path(),
+        &[("out", "readwrite"), ("data", "readwrite")],
+        &[],
+    );
+    denied(call(&fs, &sc, "fs/move", moved("out", "data/out")));
+    assert!(dir.path().join("out").is_dir());
+}
+
+/// Writing through a link makes what it leads to, so one that leads
+/// nowhere yet is refused rather than taken as the name it has.
+#[cfg(unix)]
+#[test]
+fn a_link_to_something_not_there_is_not_written_through() {
+    let dir = tree();
+    let fs = FsConnector::new();
+    let sc = places(dir.path(), &[("out", "readwrite")], &[]);
+    let unmade = dir.path().join("unmade.txt");
+    std::os::unix::fs::symlink(&unmade, dir.path().join("out/link")).unwrap();
+    let e = call(&fs, &sc, "fs/write", write("out/link", "x")).unwrap_err();
+    assert!(e.detail.contains("a link to something"), "{e}");
+    assert!(!unmade.exists());
+}
