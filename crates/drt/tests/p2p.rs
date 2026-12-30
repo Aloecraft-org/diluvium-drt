@@ -101,12 +101,16 @@ fn tagged(tag: &'static str) -> u16 {
     port
 }
 
+/// A port free on UDP and on TCP, which are two spaces: a port UDP calls
+/// free may be some TCP connection's.
 fn free_port() -> u16 {
-    std::net::UdpSocket::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    loop {
+        let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = udp.local_addr().unwrap().port();
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 /// A `drt p2p --listen` process, read until it has printed its record.
@@ -120,21 +124,20 @@ struct Listening {
 impl Listening {
     fn start(forward: Option<&str>, signal: bool) -> Listening {
         let udp = free_port();
-        let signal_port = signal.then(free_port);
         let mut cmd = drt();
         cmd.arg("p2p").arg("--listen").arg(udp.to_string());
         if let Some(f) = forward {
             cmd.arg("--forward").arg(f);
         }
-        if let Some(p) = signal_port {
-            cmd.arg("--signal").arg(p.to_string());
+        if signal {
+            cmd.arg("--signal").arg("0");
         }
-        Listening::from_command(cmd, signal_port)
+        Listening::from_command(cmd, signal)
     }
 
-    /// A listening peer however it was started, read until its record.
-    fn from_command(mut cmd: Command, signal_port: Option<u16>) -> Listening {
-        let signal = signal_port.is_some();
+    /// A listening peer however it was started, read until its record and,
+    /// with `signal`, the port its signalling bound.
+    fn from_command(mut cmd: Command, signal: bool) -> Listening {
         let mut child = cmd
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -144,6 +147,7 @@ impl Listening {
         let mut err = BufReader::new(child.stderr.take().unwrap());
         let mut lines = Vec::new();
         let mut record = None;
+        let mut signal_port = None;
         let start = Instant::now();
         while start.elapsed() < WAIT {
             let mut line = String::new();
@@ -152,6 +156,10 @@ impl Listening {
             }
             if let Some(r) = line.strip_prefix("drt p2p: record ") {
                 record = Some(r.trim().to_string());
+            }
+            if let Some(at) = line.strip_prefix("drt p2p: signalling on http://") {
+                let at = at.split('/').next().unwrap();
+                signal_port = Some(at.rsplit(':').next().unwrap().parse().unwrap());
             }
             let done = line.contains("call it with: drt p2p drt://")
                 || (!signal && line.contains("call it with: drt p2p '"));
@@ -168,6 +176,7 @@ impl Listening {
             }
         });
         let record = record.unwrap_or_else(|| panic!("no record in {lines:?}"));
+        assert_eq!(signal, signal_port.is_some(), "signalling, in {lines:?}");
         Listening {
             child,
             record,
@@ -256,7 +265,7 @@ fn a_forward_list_from_the_config_serves_the_target_the_caller_names() {
     .unwrap();
     let mut cmd = drt();
     cmd.arg("--config").arg(&file).arg("p2p");
-    let l = Listening::from_command(cmd, None);
+    let l = Listening::from_command(cmd, false);
 
     let (out, err) = call(&l.record, &["-p", &format!(":127.0.0.1:{b}")], b"x\n");
     assert_eq!(out, "B:x\n", "by host:port: {err}");

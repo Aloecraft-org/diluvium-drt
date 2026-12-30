@@ -756,3 +756,8 @@ disks without hard links, still look first and rename after.
 
 Not tested: a page's own filesystem object under `fs/move` (it takes the
 trait's default, files only), and a real release's `--plugin` download.
+
+Also, from a red `windows` check on the `dev` to `main` pull request: the
+p2p tests took a port UDP called free and used it for TCP signalling, so
+about 1 run in 15 on Linux couldn't bind it. The listener binds port 0 now
+and the test reads which it got. 0 of 593 runs failed after.
