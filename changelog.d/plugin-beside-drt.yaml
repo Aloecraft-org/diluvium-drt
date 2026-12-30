@@ -1,0 +1,11 @@
+added:
+  - |
+    `install.sh --plugin <name>` and `install.ps1 --plugin <name>` install
+    a release's plugin beside `drt`, verified as `drt` is. It is given
+    again, or with commas, for more, and `DRT_PLUGINS` says the same. A
+    release without the plugin is refused, and nothing is changed.
+  - |
+    A `plugins` entry in a config may leave out `manifest`:
+    `"plugins": {"cloudflare": {}}`. The plugin is then the
+    `drt-plugin-<name>` beside the running `drt`, and it is asked for its
+    manifest at load.

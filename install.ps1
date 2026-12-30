@@ -27,6 +27,7 @@ $ProgressPreference = 'SilentlyContinue'
 function Usage {
 @"
 usage: $Self [command] [--version VERSION] [--prefix DIR] [--slim]
+       [--plugin NAME[,NAME]]
 
   (none)            $(ModeSays)
   install [VERSION] install VERSION, or the default above, and use it
@@ -46,12 +47,15 @@ usage: $Self [command] [--version VERSION] [--prefix DIR] [--slim]
   --prefix DIR      install under DIR\bin and DIR\share\drt
                     (default %LOCALAPPDATA%\Programs\Aloecraft)
   --slim            the slim profile
+  --plugin NAME     install the plugin NAME beside drt, where a config's
+                    "plugins": {"NAME": {}} finds it; again, or with
+                    commas, for more. Given on each install that wants it.
 
 An install puts drt.exe in DIR\bin, and tab completion for PowerShell in
 DIR\share\drt\completion.ps1, for releases that have 'drt completions'.
 
-Env: DRT_VERSION, DRT_PREFIX, DRT_SLIM=1, DRT_MIRROR and DRT_RELEASE_LOG
-(file:// URLs work).
+Env: DRT_VERSION, DRT_PREFIX, DRT_SLIM=1, DRT_PLUGINS, DRT_MIRROR and
+DRT_RELEASE_LOG (file:// URLs work).
 
 Piped from irm, a command goes through a script block:
   & ([scriptblock]::Create((irm https://diluvium.aloecraft.org/start-drt.ps1))) list
@@ -76,6 +80,9 @@ $SelfTest = '--version'
 $Aliases = @()
 $Prefix = $env:DRT_PREFIX
 $Slim = ($env:DRT_SLIM -eq '1')
+# Plugins to install beside the binary, by name, with commas or spaces
+# between. Each is a release asset of its own, drt_plugin_<name>_<target>.
+$Plugins = "$env:DRT_PLUGINS"
 
 # Fan-out: the command picks the action.
 function Dispatch {
@@ -93,7 +100,8 @@ function Dispatch {
 }
 
 # The files a release carries for Windows, as @(installed name, asset,
-# older asset name). The first is required; any after it are extras.
+# older asset name). The first is required; any after it are extras,
+# but for the plugins, which are there because someone named them.
 function Platform {
     if ($env:OS -ne 'Windows_NT') { Die "this script installs on Windows; on Linux and macOS use install.sh: curl -fsSL https://diluvium.aloecraft.org/start-drt | sh" }
     switch ($env:PROCESSOR_ARCHITECTURE) {
@@ -103,6 +111,10 @@ function Platform {
     }
     if ($Slim) { ,@('drt.exe', 'drt_windows_x86_64_slim.exe', 'drt_slim_windows_x86_64.exe') }
     else       { ,@('drt.exe', 'drt_windows_x86_64.exe', 'drt_windows_x86_64.exe') }
+    foreach ($plugin in @($Plugins -split '[,\s]+' | Where-Object { $_ })) {
+        if ($plugin -cnotmatch '^[a-z0-9-]+$') { Die "not a plugin's name: $plugin" }
+        ,@("drt-plugin-$plugin.exe", "drt_plugin_${plugin}_windows_x86_64.exe")
+    }
 }
 
 # Tab completion, as a script $PROFILE dot-sources; $exe is the release in
@@ -149,6 +161,11 @@ for ($i = 0; $i -lt $argv.Count; $i++) {
         $Prefix = $Matches[1]
     } elseif ($a -eq '--slim') {
         $Slim = $true
+    } elseif ($a -eq '--plugin') {
+        if ($i + 1 -ge $argv.Count) { Die '--plugin needs a name' }
+        $i++; $Plugins += " $(@($argv[$i]) -join ',')"
+    } elseif ($a -match '^--plugin=(.*)$') {
+        $Plugins += " $($Matches[1])"
     } elseif (@('-h', '--help') -contains $a) {
         $Action = 'help'
     } elseif ($a.StartsWith('-')) {
@@ -320,6 +337,7 @@ function Download([string]$tag, [string]$dir) {
         foreach ($asset in $extra[1..($extra.Count - 1)]) {
             if (Fetch "$source/$asset" $out) { Verify $out $asset $sums $source; $done = $true; break }
         }
+        if (-not $done -and $extra[0] -match '^drt-plugin-(.+)\.exe$') { Die "$tag has no plugin '$($Matches[1])' for this machine ($($extra[1]))" }
         if (-not $done) { Say "note: $tag has no $($extra[1])" }
     }
     Remove-Item -LiteralPath $sums -Force -ErrorAction SilentlyContinue

@@ -14,6 +14,8 @@ cd "$(dirname "$0")/.."
 SH="${SH:-sh}"
 SCRIPT="$PWD/install.sh"
 NAME=drt
+# v1.1.0 on, each release carries one plugin.
+PLUGIN_ASSETS="drt_plugin_echo_linux_x86_64_musl drt_plugin_echo_linux_arm64_musl drt_plugin_echo_darwin_x86_64 drt_plugin_echo_darwin_arm64"
 ASSETS="drt_linux_x86_64_musl drt_linux_arm64_musl drt_darwin_x86_64 drt_darwin_arm64"
 
 # ---------------------------------------------------------------- depth: the fixture
@@ -28,6 +30,7 @@ release() {  # $1 = tag; writes fake binaries and their sums
         printf '#!/bin/sh\n[ "${1:-}" != completions ] || { echo "# %s completion for $2"; exit; }\necho "%s %s"\n' "$NAME" "$NAME" "${1#v}" > "$M/$1/$a"
         chmod +x "$M/$1/$a"
     done
+    [ "$1" = v1.0.0 ] || for a in $PLUGIN_ASSETS; do printf '#!/bin/sh\necho "echo %s"\n' "${1#v}" > "$M/$1/$a"; done
     # The status page arrived after v1.0.0.
     [ "$1" = v1.0.0 ] || printf '<!doctype html><title>status %s</title>\n' "$1" > "$M/$1/match-status.html"
     (cd "$M/$1" && sha256sum -- * > SHA256SUMS.txt 2>/dev/null || shasum -a 256 -- * > SHA256SUMS.txt)
@@ -37,7 +40,7 @@ release v1.1.0
 release v1.2.0-dev.1
 release v1.0.1
 # v1.0.1's sums name other bytes: the install must refuse it.
-for a in $ASSETS match-status.html; do echo "tampered" >> "$M/v1.0.1/$a"; done
+for a in $ASSETS $PLUGIN_ASSETS match-status.html; do echo "tampered" >> "$M/v1.0.1/$a"; done
 
 cat > "$M/releases.json" <<'EOF'
 {
@@ -57,7 +60,7 @@ EOF
 printf '# test log\nv1.2.0-dev.1\tdev\t2026-01-03\nv1.1.0\tstable\t2026-01-02\nv1.1.0-rc.1\trc\t2026-01-02\nv1.0.0\tstable\t2026-01-01\n' > "$T/release-log"
 
 export DRT_MIRROR="file://$M" DRT_RELEASE_LOG="file://$T/release-log"
-unset DRT_VERSION DRT_PREFIX DRT_SLIM 2>/dev/null || true
+unset DRT_VERSION DRT_PREFIX DRT_SLIM DRT_PLUGINS 2>/dev/null || true
 P="$T/prefix"
 
 stamp() {  # $1 = mode, $2 = tag; prints the path of a stamped copy
@@ -131,6 +134,19 @@ $SH "$SCRIPT" --prefix "$P" remove >/dev/null
 [ ! -d "$P/share/$NAME" ] && ok "remove with no version removes all" || bad "remove with no version removes all"
 left=""; for f in $(completions); do [ ! -e "$f" ] || left="$left $f"; done
 same "the completions with it" "$left" ""
+
+PP="$T/plugins"
+$SH "$SCRIPT" --prefix "$PP" --plugin echo >/dev/null
+same "--plugin installs one beside the binary" "$("$PP/share/$NAME/versions/v1.1.0/drt-plugin-echo")" "echo 1.1.0"
+same "and links it into bin" "$("$PP/bin/drt-plugin-echo")" "echo 1.1.0"
+fails_with "a release without the plugin refuses" "v1.0.0 has no plugin 'echo'" $SH "$SCRIPT" --prefix "$PP" --plugin=echo -r v1.0.0
+fails_with "one missing of two refuses" "has no plugin 'nope'" $SH "$SCRIPT" --prefix "$PP" --plugin echo,nope
+fails_with "a plugin's name is a name" "not a plugin's name" $SH "$SCRIPT" --prefix "$PP" --plugin ../echo
+same "a refused install changes nothing" "$("$PP/bin/$NAME" --version)" "$NAME 1.1.0"
+DRT_PLUGINS=echo $SH "$SCRIPT" --prefix "$PP" install dev >/dev/null
+same "DRT_PLUGINS names them too" "$("$PP/bin/drt-plugin-echo")" "echo 1.2.0-dev.1"
+$SH "$SCRIPT" --prefix "$PP" install latest >/dev/null
+[ ! -e "$PP/bin/drt-plugin-echo" ] && ok "an install that names none has none" || bad "an install that names none has none"
 
 mkdir "$T/here"
 (cd "$T/here" && $SH "$(stamp get v1.0.0)" >/dev/null)

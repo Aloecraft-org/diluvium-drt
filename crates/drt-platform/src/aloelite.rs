@@ -280,6 +280,17 @@ impl Backend for AloeliteFs {
         self.with(|db, m| ops::remove(db, m, &at))
     }
 
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        if self.stat(to)?.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("something is already at {}", to.display()),
+            ));
+        }
+        let (from, to) = (inside(from), inside(to));
+        self.with(|db, m| ops::move_(db, m, &from, &to).map(|_| ()))
+    }
+
     fn create_dir_all(&self, path: &Path) -> io::Result<()> {
         let mut here = PathBuf::from("/");
         for part in Path::new(&inside(path)).components() {

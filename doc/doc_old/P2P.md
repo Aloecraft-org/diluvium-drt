@@ -162,13 +162,15 @@ a session. The parked side opens one to its `--forward`, which must be
 `127.0.0.1:<port>`, and answers with the URL:
 
 ```
-drt-plugin-cloudflare --manifest > cloudflare.plugin.json
+curl -fsSL https://diluvium.aloecraft.org/start-drt | sh -s -- --plugin cloudflare
 drt --config mypc.json p2p --park drt://signal.example/v1/mypc --H auth=… --forward 127.0.0.1:8080 --cloudflare
 drt p2p drt://signal.example/v1/mypc --cloudflare        # prints https://….trycloudflare.com
 ```
 
 `mypc.json` wires the plugin:
-`{"plugins": {"cloudflare": {"manifest": "cloudflare.plugin.json"}}}`.
+`{"plugins": {"cloudflare": {}}}`. A plugin kept anywhere but beside `drt` is
+named by its manifest: `{"manifest": "cloudflare.plugin.json"}`, the file
+`drt-plugin-cloudflare --manifest` prints.
 
 - Cloudflare carries every byte, so this is a relay, asked for by name on
   both ends. Without `--cloudflare` the parked side refuses the request,
