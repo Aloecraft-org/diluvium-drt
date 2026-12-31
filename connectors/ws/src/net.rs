@@ -38,8 +38,8 @@
 //!
 //! `listen` is `ip:port` literals, port `0` meaning any port on that
 //! address. `open` is anything the ws connector's scope takes (an origin,
-//! a list, or a table with `allow`, `allow_private`, `extra_roots`), parsed
-//! by the same code. At least one must be present: a net wiring that
+//! a list, or a table with `allow`, `allow_private`, `extra_roots`,
+//! `experimental_any_host`), parsed by the same code. At least one must be present: a net wiring that
 //! grants neither verb is a mistake to say at boot.
 //!
 //! **Messages, as the connector needs.** One `send` is one binary frame,

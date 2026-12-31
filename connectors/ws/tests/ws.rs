@@ -298,6 +298,7 @@ fn the_scope_refuses_other_origins_and_headers_it_owns() {
             rmpv::Value::Array(vec![format!("wss://*:{port}").into()]),
         ),
         ("allow_private", true.into()),
+        ("experimental_any_host", true.into()),
     ]));
     let private = call(
         &c,

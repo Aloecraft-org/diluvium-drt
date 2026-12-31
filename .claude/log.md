@@ -791,3 +791,18 @@ in `connectors/ws`.
 Open, for the owner: this lets a deployment write a scope that was
 deliberately not writable before, so the pull request waits for him and is
 not in the merge queue.
+
+## 2026-12-31, rest: any public host is experimental and off (owner's answer on PR 170)
+
+Plan: the owner is afraid of the any-host form being misunderstood. He wants
+it tied by default to "that experimental feature", and still easy to turn on.
+DRT has no experimental switch to reuse, so this adds one to the scope, named
+as Discofetch names its own (`experimental_commands_ask`).
+
+Done: `https://*` is refused at startup unless the scope has
+`experimental_any_host: true`. The refusal says what it opens, that naming
+hosts is the other way, and the line to add. The switch grants nothing alone.
+`ws` takes the same one. `kv` never takes any host: its scope is one URL. The
+entry above and the first fragment said it did, which was wrong.
+
+Still open, for the owner: the pull request waits for him, not in the queue.

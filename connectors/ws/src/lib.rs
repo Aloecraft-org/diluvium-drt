@@ -38,7 +38,8 @@
 //! them (an advertise token belongs there when a deployment can put it
 //! there), the same `allow_headers` and `connect_to`, the same
 //! `allow_private` and the same check of the **resolved** address before
-//! anything connects, and the same `extra_roots` beside the public ones. An outbound socket is as much an
+//! anything connects, the same `extra_roots` beside the public ones, and the
+//! same `experimental_any_host` before `wss://*` is taken. An outbound socket is as much an
 //! SSRF primitive as an outbound request, and one grant shape for both is
 //! one thing an operator has to read.
 //!
@@ -157,7 +158,7 @@ pub struct WsScopeType;
 
 impl ScopeType for WsScopeType {
     fn describe(&self) -> &str {
-        "allowed origins, in rest's shape: \"wss://api.example.com\", a list of them, or {allow: [...], allow_private?: bool, extra_roots?: [...]}"
+        "allowed origins, in rest's shape: \"wss://api.example.com\", a list of them, or {allow: [...], allow_private?: bool, extra_roots?: [...], experimental_any_host?: bool}"
     }
 
     fn validate(&self, scope: Option<&Scope>) -> Result<(), String> {
