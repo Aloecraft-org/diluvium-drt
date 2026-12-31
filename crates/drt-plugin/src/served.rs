@@ -215,6 +215,7 @@ impl Serving {
             let asker = Asker {
                 caller: OWNER,
                 grants: &[],
+                unscoped: false,
             };
             let called = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 block_on(connector.call_as(&asker, &target, args, scope.as_ref().as_ref()))

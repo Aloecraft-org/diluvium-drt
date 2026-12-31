@@ -22,6 +22,7 @@ fn asker(caller: Caller) -> Asker<'static> {
     Asker {
         caller,
         grants: &[],
+        unscoped: false,
     }
 }
 

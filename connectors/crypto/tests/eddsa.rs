@@ -114,6 +114,7 @@ fn call_as(
     let asker = Asker {
         caller,
         grants: &grants,
+        unscoped: false,
     };
     pollster::block_on(c.call_as(&asker, name, Some(a), Some(sc))).map_err(|e| e.to_string())
 }
@@ -572,6 +573,7 @@ fn derive_takes_one_alg_per_label_and_no_configured_name() {
     let asker = Asker {
         caller: NODE,
         grants: &grants,
+        unscoped: false,
     };
     let err = pollster::block_on(c.call_as(
         &asker,

@@ -39,6 +39,11 @@ pub use handles::{Caller, HandleId, Handles, NoSuchHandle};
 pub struct Asker<'a> {
     pub caller: Caller,
     pub grants: &'a [Scope],
+    /// Some grant that permits this call carries no scope. What that means
+    /// is the connector's: for `fs` it is the whole wiring, so a scoped
+    /// grant beside it narrows nothing; for `crypto/derive` it names no
+    /// labels, and `grants` alone is the answer.
+    pub unscoped: bool,
 }
 
 /// Something a connector has to say to an owner unprompted: a message for
@@ -164,6 +169,27 @@ pub trait Connector: Send + Sync {
     /// `connectors/` is and none of them has to say.
     fn backing(&self) -> Backing {
         Backing::Builtin
+    }
+
+    /// Does `child`, a scope a spawn states on `capability`, fit inside
+    /// `parent`, the scope on a grant the spawning instance holds it under
+    /// (`None` for a grant with none)? `wiring` is this family's wiring
+    /// scope, for a connector whose grant scopes are places within it.
+    ///
+    /// Asked at spawn, before the child exists, so a scope that does not
+    /// fit is a refusal by name and never a puzzling `denied` at a call.
+    /// The default lets a child restate its parent's scope exactly and
+    /// nothing else ([`drt_caps::identical_scope`]): safe whatever a scope
+    /// means here, and a connector takes a rule of its own when it has one.
+    fn narrows(
+        &self,
+        capability: &str,
+        wiring: Option<&Scope>,
+        parent: Option<&Scope>,
+        child: &Scope,
+    ) -> Result<(), String> {
+        let _ = (capability, wiring);
+        drt_caps::identical_scope(parent, child)
     }
 
     /// Answer one call. `call` is the full name (`"fs/read"`), already gated:
@@ -305,6 +331,27 @@ impl Registry {
         }
     }
 
+    /// [`Connector::narrows`] for a capability by name: the connector wired
+    /// for its family answers, and a capability no connector answers
+    /// (`queue:`, `peer:`, an unwired family) takes
+    /// [`drt_caps::identical_scope`].
+    pub fn narrows(
+        &self,
+        capability: &str,
+        parent: Option<&Scope>,
+        child: &Scope,
+    ) -> Result<(), String> {
+        match capability
+            .strip_prefix("host:")
+            .and_then(|call| self.resolve(call))
+        {
+            Some(w) => w
+                .connector
+                .narrows(capability, w.scope.as_ref(), parent, child),
+            None => drt_caps::identical_scope(parent, child),
+        }
+    }
+
     fn resolve(&self, call: &str) -> Option<&Wired> {
         let family = call.split('/').next().unwrap_or(call);
         self.wired.get(family)
@@ -391,6 +438,17 @@ impl Dispatcher {
 
     /// Everything every connector has to tell an owner unprompted (§3.4),
     /// name order.
+    /// Does a scope a spawn states fit inside the parent's? See
+    /// [`Registry::narrows`].
+    pub fn narrows(
+        &self,
+        capability: &str,
+        parent: Option<&Scope>,
+        child: &Scope,
+    ) -> Result<(), String> {
+        self.registry.narrows(capability, parent, child)
+    }
+
     pub fn notices(&self) -> Vec<Notice> {
         self.registry
             .wired
@@ -452,15 +510,11 @@ impl Dispatcher {
         // connector that scopes per node. Collected here because only the
         // dispatcher holds the capability set, and collected as values so
         // the call can be parked without borrowing the set that routed it.
-        let grants: Vec<Scope> = caps
-            .grants()
-            .iter()
-            .filter(|g| {
-                matches!(g.effect, drt_caps::Effect::Grant)
-                    && drt_caps::implies(&g.capability, &cap)
-            })
-            .filter_map(|g| g.scope.clone())
-            .collect();
+        let permitting = caps.grants().iter().filter(|g| {
+            matches!(g.effect, drt_caps::Effect::Grant) && drt_caps::implies(&g.capability, &cap)
+        });
+        let unscoped = permitting.clone().any(|g| g.scope.is_none());
+        let grants: Vec<Scope> = permitting.filter_map(|g| g.scope.clone()).collect();
         // The menu, answered here because only the dispatcher holds both
         // halves of the answer: what is wired, and what this instance may
         // reach. The C host wires it as a connector (`dhost.c`,
@@ -483,6 +537,7 @@ impl Dispatcher {
         Routed::Call(PendingCall {
             caller,
             grants,
+            unscoped,
             tok: req.tok,
             call: req.call,
             args: req.args,
@@ -680,6 +735,7 @@ pub enum Routed {
 pub struct PendingCall {
     caller: Caller,
     grants: Vec<Scope>,
+    unscoped: bool,
     tok: Token,
     call: String,
     args: Option<rmpv::Value>,
@@ -725,6 +781,7 @@ impl PendingCall {
         let PendingCall {
             caller,
             grants,
+            unscoped,
             tok,
             call,
             args,
@@ -734,6 +791,7 @@ impl PendingCall {
         let asker = Asker {
             caller,
             grants: &grants,
+            unscoped,
         };
         match connector.call_as(&asker, &call, args, scope.as_ref()).await {
             Ok(value) => {

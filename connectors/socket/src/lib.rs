@@ -172,6 +172,7 @@ impl Connector for SocketConnector {
         let asker = Asker {
             caller: Caller::Root,
             grants: &[],
+            unscoped: false,
         };
         self.call_as(&asker, call, args, scope).await
     }
