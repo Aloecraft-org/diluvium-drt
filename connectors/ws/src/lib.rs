@@ -838,10 +838,8 @@ async fn connect_any(addrs: &[std::net::SocketAddr]) -> Result<tokio::net::TcpSt
 async fn open(dial: &Dial) -> Result<Stream, String> {
     let url = &dial.url;
     // `connect_to` in the scope, or the URL's own host.
-    let host = dial
-        .scope
-        .matching(url)
-        .map_or(url.host.as_str(), |entry| entry.dial_host(url));
+    let entry = dial.scope.matching(url);
+    let host = entry.map_or(url.host.as_str(), |entry| entry.dial_host(url));
     let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, url.port))
         .await
         .map_err(|e| format!("dns: {e}"))?
@@ -862,7 +860,10 @@ async fn open(dial: &Dial) -> Result<Stream, String> {
     }
     let addrs: Vec<std::net::SocketAddr> = addrs
         .into_iter()
-        .filter(|a| dial.scope.permits_address(a.ip()))
+        .filter(|a| match entry {
+            Some(entry) => dial.scope.permits_address_for(entry, a.ip()),
+            None => dial.scope.permits_address(a.ip()),
+        })
         .collect();
     if addrs.is_empty() {
         return Err(format!(

@@ -1,0 +1,8 @@
+added:
+  - |
+    A `rest` scope may name any host: `https://*`, for a program that is told
+    at run time where to call. It covers one scheme and port, and reaches
+    public addresses only, even when the scope has `allow_private`, so a
+    deployment can name a service on its own network beside it. An entry that
+    names the host is found first, and any host takes no `headers`. `ws` and
+    `kv` take it too, since their origins are `rest`'s.

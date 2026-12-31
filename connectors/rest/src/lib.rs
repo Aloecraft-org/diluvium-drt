@@ -213,6 +213,13 @@ impl Url {
 ///   certificate check still use the URL's. For names in front of one
 ///   shared edge that exist there before they exist in DNS, where asking
 ///   early makes a resolver remember "no such name".
+///
+/// `https://*` is any host at that scheme and port, for a program that is
+/// told at run time where to call. Such an entry reaches **public addresses
+/// only, whatever `allow_private` says**, so a deployment can name one
+/// service on its own network beside it without opening the rest of that
+/// network. An entry that names the host is found before it, and it takes
+/// no `headers`: a credential every host is sent is no credential.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RestScope {
     allow: Vec<AllowEntry>,
@@ -245,6 +252,11 @@ pub struct AllowEntry {
 }
 
 impl AllowEntry {
+    /// Whether this is `scheme://*`, which stands for any host.
+    pub fn is_any_host(&self) -> bool {
+        self.origin.host == "*"
+    }
+
     /// The host to resolve and connect to for this URL. Whatever it is,
     /// the addresses it gives are still the ones `permits_address` judges.
     pub fn dial_host<'a>(&'a self, url: &'a Url) -> &'a str {
@@ -435,6 +447,11 @@ impl RestScope {
                 }
                 lowered.insert(lk, v);
             }
+            if origin.host == "*" && !lowered.is_empty() {
+                return Err(format!(
+                    "allow entry '{raw_origin}': headers would be sent to every host; name the host that should get them"
+                ));
+            }
             allow.push(AllowEntry {
                 origin,
                 headers: lowered,
@@ -454,9 +471,9 @@ impl RestScope {
     /// rather than a bool is what lets the header terms travel with the
     /// permission instead of being looked up again.
     pub fn matching(&self, url: &Url) -> Option<&AllowEntry> {
-        self.allow.iter().find(|a| {
-            a.origin.tls == url.tls
-                && a.origin.port == url.port
+        let at = |a: &&AllowEntry| a.origin.tls == url.tls && a.origin.port == url.port;
+        let named = self.allow.iter().filter(at).find(|a| {
+            !a.is_any_host()
                 && match a.origin.host.strip_prefix("*.") {
                     // A wildcard matches a strict subdomain only.
                     Some(suffix) => url
@@ -465,7 +482,10 @@ impl RestScope {
                         .is_some_and(|p| p.ends_with('.') && p.len() > 1),
                     None => a.origin.host.eq_ignore_ascii_case(&url.host),
                 }
-        })
+        });
+        // Last, wherever it is written, so that it cannot hide the terms an
+        // entry for this very host has.
+        named.or_else(|| self.allow.iter().filter(at).find(|a| a.is_any_host()))
     }
 
     /// Whether the allowlist names no origin at all, so every call would
@@ -495,6 +515,13 @@ impl RestScope {
             return true;
         }
         !is_private(ip)
+    }
+
+    /// [`permits_address`](Self::permits_address) for a call that `entry`
+    /// let through. `allow_private` is about hosts the deployment named, and
+    /// an any-host entry names none.
+    pub fn permits_address_for(&self, entry: &AllowEntry, ip: IpAddr) -> bool {
+        self.permits_address(ip) && !(entry.is_any_host() && is_private(ip))
     }
 }
 
@@ -996,10 +1023,11 @@ async fn fetch(
     let Some(addr) = addrs
         .iter()
         .copied()
-        .find(|a| scope.permits_address(a.ip()))
+        .find(|a| scope.permits_address_for(entry, a.ip()))
     else {
         return Err(format!(
-            "'{host}' resolves only into private address space, which this instance was not granted (allow_private)"
+            "'{host}' resolves only into private address space, which this instance was not granted ({})",
+            if entry.is_any_host() { "'*' is public hosts only" } else { "allow_private" }
         ));
     };
 
@@ -1435,6 +1463,93 @@ mod tests {
             "a wildcard that widens by one is an allowlist that means nothing"
         );
         assert!(!sc.permits(&Url::parse("https://notexample.com/").unwrap()));
+    }
+
+    /// `allow`, with `allow_private` on: what a deployment writes that has
+    /// one service on its own network and is told of others at run time.
+    fn any_host_beside(own: &str) -> RestScope {
+        let v = rmpv::Value::Map(vec![
+            (
+                "allow".into(),
+                rmpv::Value::Array(vec!["https://*".into(), "http://*:9".into(), own.into()]),
+            ),
+            ("allow_private".into(), true.into()),
+        ]);
+        RestScope::parse(Some(&scope_of(v))).unwrap()
+    }
+
+    #[test]
+    fn any_host_is_any_name_at_that_scheme_and_port() {
+        let sc = RestScope::parse(Some(&scope_of("https://*".into()))).unwrap();
+        for good in ["https://example.com/", "https://a.b.example/x"] {
+            assert!(sc.permits(&Url::parse(good).unwrap()), "{good}");
+        }
+        for bad in ["http://example.com/", "https://example.com:8443/"] {
+            assert!(!sc.permits(&Url::parse(bad).unwrap()), "{bad}");
+        }
+    }
+
+    #[test]
+    fn any_host_never_reaches_private_space_and_a_named_host_still_does() {
+        let sc = any_host_beside("http://10.0.0.5:8768");
+        let private = "10.0.0.5".parse().unwrap();
+        let own = Url::parse("http://10.0.0.5:8768/v1").unwrap();
+        assert!(sc.permits_address_for(sc.matching(&own).unwrap(), private));
+        for told in ["https://10.0.0.5/", "https://rebound.example/"] {
+            let entry = sc.matching(&Url::parse(told).unwrap()).unwrap();
+            assert!(!sc.permits_address_for(entry, private), "{told}");
+            assert!(sc.permits_address_for(entry, "93.184.216.34".parse().unwrap()));
+        }
+    }
+
+    #[tokio::test]
+    async fn any_host_refuses_loopback_before_connecting() {
+        let sc = any_host_beside("http://10.0.0.5:8768");
+        for told in [
+            "http://127.0.0.1:9/",
+            "http://localhost:9/",
+            "http://[::1]:9/",
+        ] {
+            let e = request(
+                &Url::parse(told).unwrap(),
+                "GET",
+                &None,
+                None,
+                &sc,
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap_err();
+            assert!(e.contains("public hosts only"), "{told}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_named_entry_is_found_before_any_host() {
+        let named = rmpv::Value::Map(vec![
+            ("origin".into(), "https://*.edge.example".into()),
+            ("connect_to".into(), "edge.example".into()),
+        ]);
+        let sc = RestScope::parse(Some(&scope_of(rmpv::Value::Array(vec![
+            "https://*".into(),
+            named,
+        ]))))
+        .unwrap();
+        let entry = sc.matching(&Url::parse("https://new.edge.example/").unwrap());
+        assert_eq!(entry.unwrap().connect_to.as_deref(), Some("edge.example"));
+    }
+
+    #[test]
+    fn any_host_takes_no_headers() {
+        let entry = rmpv::Value::Map(vec![
+            ("origin".into(), "https://*".into()),
+            (
+                "headers".into(),
+                rmpv::Value::Map(vec![("authorization".into(), "Bearer x".into())]),
+            ),
+        ]);
+        let e = RestScope::parse(Some(&scope_of(rmpv::Value::Array(vec![entry])))).unwrap_err();
+        assert!(e.contains("every host"), "{e}");
     }
 
     #[test]

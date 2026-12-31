@@ -290,6 +290,25 @@ fn the_scope_refuses_other_origins_and_headers_it_owns() {
     .unwrap_err();
     assert!(private.contains("private address space"), "{private}");
 
+    // Any host is public hosts only, whatever allow_private says.
+    let port = s.origin.rsplit_once(':').unwrap().1;
+    let any = Scope(v(vec![
+        (
+            "allow",
+            rmpv::Value::Array(vec![format!("wss://*:{port}").into()]),
+        ),
+        ("allow_private", true.into()),
+    ]));
+    let private = call(
+        &c,
+        node,
+        &any,
+        "ws/connect",
+        v(vec![("url", format!("wss://127.0.0.1:{port}/").into())]),
+    )
+    .unwrap_err();
+    assert!(private.contains("private address space"), "{private}");
+
     for name in ["x-injected", "sec-websocket-key", "host", "upgrade"] {
         let e = call(
             &c,
