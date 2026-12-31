@@ -608,3 +608,92 @@ fn a_refused_handshake_names_the_http_status() {
     .unwrap_err();
     assert!(e.contains("HTTP 401"), "{e}");
 }
+
+/// A server that reads nothing for a while and then everything, as a busy
+/// far end does. `heard` ends with the close code, or with the error that
+/// came instead of a close.
+fn slow_server() -> (u16, std::sync::mpsc::Receiver<String>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, heard) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (tcp, _) = listener.accept().unwrap();
+        let mut ws = tokio_tungstenite::tungstenite::accept(tcp).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        loop {
+            let _ = tx.send(match ws.read() {
+                Ok(Message::Binary(b)) => format!("binary {}", b.len()),
+                Ok(Message::Close(Some(f))) => format!("close {}", u16::from(f.code)),
+                Ok(other) => format!("{other:?}"),
+                Err(_) => return,
+            });
+        }
+    });
+    (port, heard)
+}
+
+/// `finish` is the last thing before the process exits, so whatever the far
+/// end has not heard when it returns is lost.
+#[test]
+fn finish_waits_for_what_was_sent_before_a_close() {
+    let (port, heard) = slow_server();
+    let origin = format!("ws://127.0.0.1:{port}");
+    let c = WsConnector::new();
+    let scope = scope(&origin);
+    let r = call(
+        &c,
+        Caller::Root,
+        &scope,
+        "ws/connect",
+        v(vec![("url", origin.as_str().into())]),
+    )
+    .unwrap();
+    let handle = field(&r, "handle");
+    let data = rmpv::Value::Binary(vec![7; 1000]);
+    let send = v(vec![("handle", handle.clone()), ("data", data)]);
+    call(&c, Caller::Root, &scope, "ws/send", send).unwrap();
+    let close = v(vec![("handle", handle)]);
+    call(&c, Caller::Root, &scope, "ws/close", close).unwrap();
+    assert!(c.finish().is_empty(), "a closed connection is not lost");
+    let heard: Vec<String> = heard.try_iter().collect();
+    assert_eq!(heard, ["binary 1000", "close 1000"]);
+}
+
+/// The same through `net`, whose close is its own.
+#[cfg(feature = "net")]
+#[test]
+fn finish_waits_for_what_was_sent_before_a_net_close() {
+    let (port, heard) = slow_server();
+    let origin = format!("ws://127.0.0.1:{port}");
+    let scope = Scope(v(vec![("open", scope(&origin).0)]));
+    let c = drt_connector_ws::net::NetWsConnector::new(Some(&scope)).unwrap();
+    let ask = |name: &str, args| drive(c.call(name, Some(v(args)), Some(&scope))).unwrap();
+    let r = ask("net/open", vec![("address", origin.as_str().into())]);
+    let handle = field(&r, "handle");
+    let data = rmpv::Value::Binary(vec![7; 1000]);
+    ask("net/send", vec![("handle", handle.clone()), ("data", data)]);
+    ask("net/close", vec![("handle", handle)]);
+    assert!(c.finish().is_empty(), "a closed connection is not lost");
+    let heard: Vec<String> = heard.try_iter().collect();
+    assert_eq!(heard, ["binary 1000", "close 1000"]);
+}
+
+/// A far end that never answers the close does not hold the process past
+/// the bound.
+#[test]
+fn finish_gives_up_on_a_far_end_that_never_answers() {
+    let s = server();
+    let c = WsConnector::new();
+    let h = connect(&c, Caller::Root, &s, vec![]);
+    s.say
+        .send(Say::Hang)
+        .unwrap_or_else(|_| panic!("no server"));
+    std::thread::sleep(Duration::from_millis(100));
+    let close = v(vec![("handle", h.into())]);
+    call(&c, Caller::Root, &scope(&s.origin), "ws/close", close).unwrap();
+    let start = Instant::now();
+    c.finish();
+    let took = start.elapsed();
+    let bound = Duration::from_millis(drt_connector_ws::CLOSE_MS);
+    assert!(took < bound + Duration::from_secs(2), "{took:?}");
+}

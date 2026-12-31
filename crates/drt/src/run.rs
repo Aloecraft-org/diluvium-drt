@@ -224,6 +224,11 @@ fn drive(prepared: Result<Solo, String>, dispatcher: Arc<Dispatcher>) -> Result<
             continue;
         }
         if let Some(ended) = settle(&next, &dispatcher) {
+            // A program that failed was still told its sends went. Its own
+            // error is the report, so what else was lost is not added.
+            if ended.is_err() {
+                let _ = dispatcher.finish();
+            }
             return ended;
         }
     }

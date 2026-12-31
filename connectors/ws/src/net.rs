@@ -46,7 +46,9 @@
 //! and one frame in, binary or text, is one `data`. A close frame from the
 //! far end is `{event = "closed"}`, with a reason unless it was a plain
 //! normal close. The connector closing a connection sends 1000; the
-//! connector letting go of one without closing it sends 1001.
+//! connector letting go of one without closing it sends 1001. When the
+//! program is over the process waits for closing connections as the ws
+//! connector's does, so a message sent before `net/close` arrives.
 //!
 //! Connections and listeners run on the ws connector's own runtime, so
 //! they read, answer pings and accept while their owner is parked, under
@@ -54,7 +56,7 @@
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -70,21 +72,27 @@ use drt_connector_net::{Acceptor, Link, NetConnector, Transport};
 use drt_connector_rest::{RestScope, Url};
 
 use super::{
-    close, header_list, loopback_name, own_runtime, parse_scope, request, to_http, ws_origin, Dial,
-    Stream, CLOSE_MS, CONNECT_MS, MESSAGE_MAX, OUTBOX_MAX,
+    close, header_list, lock, loopback_name, own_runtime, parse_scope, request, to_http, ws_origin,
+    Closing, Dial, Done, Running, Stream, CLOSE_MS, CONNECT_MS, MESSAGE_MAX, OUTBOX_MAX,
 };
 
 /// The net connector over [`WsTransport`], declaring [`NetScopeType`] so
 /// a wiring is checked at boot. Everything else is the net connector's.
-pub struct NetWsConnector(NetConnector<WsTransport>);
+pub struct NetWsConnector {
+    net: NetConnector<WsTransport>,
+    closing: Arc<Closing>,
+}
 
 impl NetWsConnector {
     /// Built from the wiring's scope, which the transport enforces: the
     /// net connector hands a transport an address and nothing else.
     pub fn new(scope: Option<&Scope>) -> Result<Self, String> {
-        Ok(NetWsConnector(NetConnector::new(WsTransport {
+        let closing = Arc::new(Closing::default());
+        let net = NetConnector::new(WsTransport {
             scope: NetScope::parse(scope)?,
-        })))
+            closing: closing.clone(),
+        });
+        Ok(NetWsConnector { net, closing })
     }
 }
 
@@ -112,7 +120,7 @@ impl Connector for NetWsConnector {
         args: Option<rmpv::Value>,
         scope: Option<&Scope>,
     ) -> CallResult {
-        self.0.call(call, args, scope).await
+        self.net.call(call, args, scope).await
     }
 
     async fn call_as(
@@ -122,23 +130,25 @@ impl Connector for NetWsConnector {
         args: Option<rmpv::Value>,
         scope: Option<&Scope>,
     ) -> CallResult {
-        self.0.call_as(asker, call, args, scope).await
+        self.net.call_as(asker, call, args, scope).await
     }
 
     fn release(&self, caller: &Caller) -> Vec<String> {
-        self.0.release(caller)
+        self.net.release(caller)
     }
 
     fn finish(&self) -> Vec<String> {
-        self.0.finish()
+        let lost = self.net.finish();
+        self.closing.wait();
+        lost
     }
 
     fn ended(&self) -> Vec<(Caller, String)> {
-        self.0.ended()
+        self.net.ended()
     }
 
     fn notices(&self) -> Vec<Notice> {
-        self.0.notices()
+        self.net.notices()
     }
 }
 
@@ -153,6 +163,8 @@ struct ConnInner {
     /// The connector's `close`: a connection sends 1000, a listener stops
     /// accepting.
     stop: Arc<Stop>,
+    /// Taken by `close`. `None` for a listener, which has nothing to send.
+    done: Mutex<Option<Done>>,
 }
 
 /// The connector's `close`, remembered: a task that finds its channel
@@ -176,24 +188,31 @@ impl Stop {
 }
 
 impl Conn {
-    fn connection() -> (Conn, mpsc::Receiver<Vec<u8>>, Arc<Stop>) {
+    fn connection() -> (Conn, mpsc::Receiver<Vec<u8>>, Arc<Stop>, Running) {
         let (out, out_rx) = mpsc::channel(OUTBOX_MAX);
         let stop = Arc::new(Stop::default());
+        let (running, done) = std::sync::mpsc::channel();
         let conn = Conn(Arc::new(ConnInner {
             out: Some(out),
             stop: stop.clone(),
+            done: Mutex::new(Some(done)),
         }));
-        (conn, out_rx, stop)
+        (conn, out_rx, stop, running)
     }
 
     fn listener(stop: Arc<Stop>) -> Conn {
-        Conn(Arc::new(ConnInner { out: None, stop }))
+        Conn(Arc::new(ConnInner {
+            out: None,
+            stop,
+            done: Mutex::new(None),
+        }))
     }
 }
 
 /// The transport: the wiring's scope, and the ws connector's runtime.
 pub struct WsTransport {
     scope: NetScope,
+    closing: Arc<Closing>,
 }
 
 #[async_trait::async_trait]
@@ -202,9 +221,12 @@ impl Transport for WsTransport {
 
     async fn open(&self, address: &str, link: Link<Conn>) -> Result<Conn, String> {
         let dial = self.scope.dial(address)?;
-        let (conn, out_rx, stop) = Conn::connection();
+        let (conn, out_rx, stop, running) = Conn::connection();
         let (opened, answer) = oneshot::channel();
-        own_runtime().spawn(dial_and_carry(dial, out_rx, stop, link, opened));
+        own_runtime().spawn(async move {
+            let _running = running;
+            dial_and_carry(dial, out_rx, stop, link, opened).await
+        });
         answer
             .await
             .map_err(|_| "net: the connection task ended before it answered".to_string())??;
@@ -235,6 +257,9 @@ impl Transport for WsTransport {
 
     fn close(&self, conn: &Conn) {
         conn.0.stop.ask();
+        if let Some(done) = lock(&conn.0.done).take() {
+            self.closing.watch(done);
+        }
     }
 }
 
@@ -487,7 +512,7 @@ async fn upgrade(tcp: tokio::net::TcpStream, peer: SocketAddr, accept: Acceptor<
     )
     .await;
     let Ok(Ok(ws)) = shook else { return };
-    let (conn, out_rx, stop) = Conn::connection();
+    let (conn, out_rx, stop, _running) = Conn::connection();
     let link = accept.connection(conn, peer.to_string());
     carry(ws, out_rx, stop, link).await;
 }

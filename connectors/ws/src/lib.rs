@@ -68,6 +68,12 @@
 //! dial again. When to give up is the protocol's business (a server that
 //! says "replaced" means stop), not this connector's.
 //!
+//! **The process waits for a close, and not for long.** `close` answers
+//! before the close frame is sent, so a program may end with messages and
+//! the frame still queued. [`Connector::finish`] waits for every closing
+//! connection to end, [`CLOSE_MS`] for all of them together, so what was
+//! sent before the close arrives and the far end sees a close, not a reset.
+//!
 //! Replay: a reply is a message like any other, logged and replayed. A
 //! replay does not re-dial or re-send.
 
@@ -111,7 +117,8 @@ pub const OUTBOX_MAX: usize = 64;
 pub const CONNECT_MS: u64 = 15_000;
 pub const CONNECT_MS_MAX: u64 = 120_000;
 /// How long a close waits for the far end's close frame before dropping
-/// the connection anyway.
+/// the connection anyway, and how long the process, once its program is
+/// over, waits for all the connections still closing.
 pub const CLOSE_MS: u64 = 5_000;
 /// Request headers a call may set, rest's own bound.
 pub const HEADERS_MAX: usize = 64;
@@ -122,6 +129,7 @@ pub struct WsConnector {
     /// Owners whose vital connection they closed themselves, reported on
     /// the next [`Connector::ended`] with the ones that ended on their own.
     ended: Mutex<Vec<(Caller, String)>>,
+    closing: Closing,
 }
 
 impl Default for WsConnector {
@@ -135,7 +143,19 @@ impl WsConnector {
         WsConnector {
             conns: Handles::new("ws"),
             ended: Mutex::new(Vec::new()),
+            closing: Closing::default(),
         }
+    }
+
+    /// Let go of a connection, which closes it (1001). What that loses, if
+    /// it was open.
+    fn cut(&self, conn: Conn) -> Option<String> {
+        if !matches!(conn.state(), State::Open(_)) {
+            return None;
+        }
+        let lost = format!("a WebSocket to {}, cut", conn.origin);
+        self.closing.watch(conn.done);
+        Some(lost)
     }
 }
 
@@ -220,7 +240,7 @@ impl Connector for WsConnector {
         self.conns
             .release(*caller)
             .into_iter()
-            .filter_map(|(_, conn)| conn.lost())
+            .filter_map(|(_, conn)| self.cut(conn))
             .collect()
     }
 
@@ -252,11 +272,44 @@ impl Connector for WsConnector {
     }
 
     fn finish(&self) -> Vec<String> {
-        self.conns
+        let lost = self
+            .conns
             .drain_root()
             .into_iter()
-            .filter_map(|(_, conn)| conn.lost())
-            .collect()
+            .filter_map(|(_, conn)| self.cut(conn))
+            .collect();
+        self.closing.wait();
+        lost
+    }
+}
+
+// depth: connections let go of and not yet closed
+
+/// Dropped by a connection's task when it ends, which is all it says.
+type Running = std::sync::mpsc::Sender<()>;
+/// The other end: disconnected once the task has ended.
+type Done = std::sync::mpsc::Receiver<()>;
+
+/// The connections closing with nobody holding them, for `finish` to wait
+/// on. Only closing ones: an open connection's task ends when it likes.
+#[derive(Default)]
+struct Closing(Mutex<Vec<Done>>);
+
+impl Closing {
+    fn watch(&self, done: Done) {
+        let mut all = lock(&self.0);
+        all.retain(|d| d.try_recv() == Err(std::sync::mpsc::TryRecvError::Empty));
+        all.push(done);
+    }
+
+    /// Until every one has ended, [`CLOSE_MS`] in all. Blocks the thread:
+    /// the tasks are on [`own_runtime`], and the program is over.
+    fn wait(&self) {
+        let until = std::time::Instant::now() + Duration::from_millis(CLOSE_MS);
+        for done in std::mem::take(&mut *lock(&self.0)) {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            let _ = done.recv_timeout(left);
+        }
     }
 }
 
@@ -275,6 +328,7 @@ struct Shared {
 struct Conn {
     shared: Arc<Mutex<Shared>>,
     out: mpsc::Sender<Out>,
+    done: Done,
     /// `scheme://host:port`, for sentences. Never the path or query, which
     /// may carry a credential.
     origin: String,
@@ -325,12 +379,6 @@ impl Conn {
         }
         self.notified = true;
         Some(queue)
-    }
-
-    /// What closing this loses: an open connection, cut.
-    fn lost(self) -> Option<String> {
-        matches!(self.state(), State::Open(_))
-            .then(|| format!("a WebSocket to {}, cut", self.origin))
     }
 }
 
@@ -469,18 +517,24 @@ impl WsConnector {
             headers,
             scope: scope.clone(),
         };
-        own_runtime().spawn(run(
+        let (running, done): (Running, Done) = std::sync::mpsc::channel();
+        let task = run(
             dial,
             Duration::from_millis(timeout),
             idle,
             shared.clone(),
             out_rx,
-        ));
+        );
+        own_runtime().spawn(async move {
+            let _running = running;
+            task.await
+        });
         let handle = self.conns.insert(
             caller,
             Conn {
                 shared,
                 out,
+                done,
                 origin: ws_origin(&url),
                 vital: vital_arg(&args),
                 wake: wake_arg(&args),
@@ -644,6 +698,7 @@ impl WsConnector {
             ));
         }
         let _ = conn.out.try_send(Out::Close(code, reason));
+        self.closing.watch(conn.done);
         Ok(rmpv::Value::Nil)
     }
 

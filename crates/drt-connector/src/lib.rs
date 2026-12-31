@@ -228,6 +228,10 @@ pub trait Connector: Send + Sync {
     /// Answering `Vec::new()` means "nothing was lost", which is a claim,
     /// not a shrug: do not implement this to report success you did not
     /// check.
+    ///
+    /// It may also wait, for a bounded time, for work the program was told
+    /// was done and that is still on its way out: `ws` and `net` wait here
+    /// for closing connections. A caller blocks for as long.
     fn finish(&self) -> Vec<String> {
         Vec::new()
     }
