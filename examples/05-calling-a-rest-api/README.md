@@ -51,6 +51,10 @@ rather than read as every origin.
 it, unless the scope is `{"allow": [...], "allow_private": true}`. A webhook
 receiver on the same machine needs that.
 
+**Name the hosts.** `https://*`, any public host, is experimental and refused
+when the app starts, unless the scope also has
+`"experimental_any_host": true`. Private addresses stay blocked for it.
+
 **A refusal is a reply, not an exception.** `host.try` hands back
 `value, status, detail`, so all five rows go through the same two lines — the
 two that would have printed a reply.

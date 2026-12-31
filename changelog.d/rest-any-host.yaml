@@ -1,0 +1,8 @@
+added:
+  - |
+    Experimental: a `rest` or `ws` scope may name any public host, `https://*`
+    or `wss://*`, for a program that is told at run time where to call. It is
+    refused at startup unless the scope also has `experimental_any_host: true`;
+    naming hosts stays the normal way. It covers one scheme and port, takes no
+    `headers`, and never reaches a private address, even when the scope has
+    `allow_private`.
