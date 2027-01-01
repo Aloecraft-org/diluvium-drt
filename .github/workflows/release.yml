@@ -1185,20 +1185,24 @@ jobs:
           body_path: release_notes.md
           prerelease: ${{ needs.preflight.outputs.prerelease == 'true' }}
       # Dev builds are disposable (doc/ALIGNMENT.md §7): keep the newest
-      # DEV_KEEP, delete the rest with their tags. A dev build worth keeping
-      # is worth an rc.
+      # DEV_KEEP and the ones in DEV_PINNED, delete the rest with their tags.
+      # A dev build worth keeping is worth an rc.
       - name: Prune old dev releases
         if: needs.preflight.outputs.dev == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           DEV_KEEP: 10
+          # Builds that something in use downloads by name: Discofetch's
+          # installer. Kept whatever their age. Separate them by spaces.
+          DEV_PINNED: v0.8.1-dev.104
         run: |
           set -eu
           gh release list --limit 200 --json tagName,createdAt \
               --jq '.[] | "\(.createdAt)\t\(.tagName)"' \
             | { grep -E $'\tv[^\t]*-dev\\.[0-9]+$' || true; } \
             | sort -r | tail -n "+$((DEV_KEEP + 1))" | cut -f2 \
+            | { grep -vxF "$(printf '%s\n' $DEV_PINNED)" || true; } \
             | while read -r t; do
                 echo "pruning $t"
                 gh release delete "$t" --yes --cleanup-tag < /dev/null

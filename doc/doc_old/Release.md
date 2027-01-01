@@ -582,7 +582,7 @@ first second of life.
   web build (`drt_web.tar.gz`), the browser access client
   (`drt_browser_access.js` and `.d.ts`), the SSH page (`ssh.html`), no
   changelog entry, always a prerelease, and the ten newest dev releases
-  kept. Its body is the newest entry's overview (the tree it was cut
+  kept, plus any named in `DEV_PINNED` in `release.yml`. Its body is the newest entry's overview (the tree it was cut
   from) and the commits since the dev build before it, with the whole
   list and the whole entry in a `NOTES.md` asset; the mirror does not
   carry dev builds, so that asset is where the full notes are. A
