@@ -36,14 +36,15 @@
 //! them, and a call naming anything else is refused by name. Absent, the
 //! behaviour is the C host's: any program `PATH` finds.
 //!
-//! **Honesty note, in the config's face rather than buried:** this connector
-//! answers synchronously, so a running child stalls every guest in the
-//! deployment until it exits or hits its deadline. Bound it tight. The
-//! deferred pump (`doc/Wasm.md` M3) lifts that for a connector whose call
-//! can *await* -- `rest`, `ssh` and `ssmtp` park since 0.5.0rc4, when the
-//! drive loops began entering a runtime (`drt/src/runtime.rs`) -- but this
-//! body is `std::process`, which has no future to park, so it still holds
-//! the loop until it is moved onto `spawn_blocking`. A separate change.
+//! **A running child holds up only the program that called it.** The body
+//! is `std::process`, which has no future to await, so [`ExecConnector`]
+//! runs it on a thread of its own and answers with a future the hostcall
+//! pump parks (`doc/Wasm.md` M3), the shape `rest`, `ssh` and `ssmtp`
+//! already have. The caller waits for its reply as it waits for any other;
+//! every other program in the deployment keeps running. Each call in flight
+//! is one thread, bounded by the deadline. A caller that dies or is stopped
+//! drops the future, and dropping it kills the child's tree at the next
+//! wait-loop pass rather than at the deadline.
 //!
 //! What the child inherits: the environment, and nothing above the three
 //! standard descriptors. Rust opens everything close-on-exec -- files,
@@ -83,13 +84,16 @@
 //!    passed, and a swept tree reports `Tree`'s.
 
 use std::ffi::{OsStr, OsString};
+use std::future::Future;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::{Child, Command, Stdio};
 
 use drt_platform::process::Tree;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -624,7 +628,7 @@ fn reap(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn run(scope: &ExecScope, args: RunArgs) -> Result<rmpv::Value, String> {
+fn run(scope: &ExecScope, args: RunArgs, cancel: &AtomicBool) -> Result<rmpv::Value, String> {
     let cap = scope.max_output_bytes() as usize;
     let program = match resolve_program(&args, scope)? {
         Resolved::Program(program) => program,
@@ -691,6 +695,11 @@ fn run(scope: &ExecScope, args: RunArgs) -> Result<rmpv::Value, String> {
                 reap(&mut child);
                 return Err(format!("waiting on the child failed: {e}"));
             }
+        }
+        if cancel.load(Ordering::Relaxed) {
+            tree.sweep();
+            reap(&mut child);
+            return Err("the caller stopped waiting; the child was killed".into());
         }
         if Instant::now() >= deadline {
             tree.sweep();
@@ -762,6 +771,72 @@ impl Connector for ExecConnector {
         }
         let scope = ExecScope::parse(scope).map_err(CallError::new)?;
         let args = parse_args(args, &scope).map_err(CallError::new)?;
-        run(&scope, args).map_err(CallError::new)
+        OffThread::start(scope, args)
+            .map_err(CallError::new)?
+            .await
+            .map_err(CallError::new)
+    }
+}
+
+// depth: the call off the drive thread -- one thread per call, its answer
+// handed back through a slot the pump's future polls.
+
+/// `run`'s answer, as the thread hands it back.
+type Answer = Result<rmpv::Value, String>;
+
+/// What the thread and the future share: the answer once there is one, the
+/// waker of the last poll, and the flag a dropped future raises.
+struct Handoff {
+    state: Mutex<(Option<Answer>, Option<Waker>)>,
+    cancel: AtomicBool,
+}
+
+/// The future `exec/run` answers with. Ready when the thread has finished
+/// `run`; dropped early, it raises `cancel`, which `run`'s wait loop reads.
+struct OffThread(Arc<Handoff>);
+
+impl OffThread {
+    fn start(scope: ExecScope, args: RunArgs) -> Result<Self, String> {
+        let shared = Arc::new(Handoff {
+            state: Mutex::new((None, None)),
+            cancel: AtomicBool::new(false),
+        });
+        let theirs = Arc::clone(&shared);
+        thread::Builder::new()
+            .name("drt-exec".into())
+            .spawn(move || {
+                let answer = run(&scope, args, &theirs.cancel);
+                let waker = {
+                    let mut state = theirs.state.lock().unwrap_or_else(|e| e.into_inner());
+                    state.0 = Some(answer);
+                    state.1.take()
+                };
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+            })
+            .map_err(|e| format!("no thread to run the child on: {e}"))?;
+        Ok(OffThread(shared))
+    }
+}
+
+impl Future for OffThread {
+    type Output = Answer;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        match state.0.take() {
+            Some(answer) => Poll::Ready(answer),
+            None => {
+                state.1 = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
+}
+
+impl Drop for OffThread {
+    fn drop(&mut self) {
+        self.0.cancel.store(true, Ordering::Relaxed);
     }
 }
