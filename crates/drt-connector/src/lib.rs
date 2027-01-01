@@ -22,6 +22,7 @@ use drt_hostcall::{salvage_token, Reply, Request, Token};
 /// was just handed.
 pub use drt_hostcall::Status;
 
+pub mod audit;
 pub mod handles;
 pub use handles::{Caller, HandleId, Handles, NoSuchHandle};
 
@@ -368,6 +369,7 @@ impl Registry {
 pub struct Dispatcher {
     registry: Registry,
     grants: Option<Arc<dyn GrantDesk>>,
+    audit: Arc<audit::Audit>,
 }
 
 impl Dispatcher {
@@ -375,6 +377,7 @@ impl Dispatcher {
         Dispatcher {
             registry,
             grants: None,
+            audit: Arc::default(),
         }
     }
 
@@ -418,6 +421,7 @@ impl Dispatcher {
     /// Called from the host's death hook and never from its hibernation
     /// hook — `SwarmHost::released`, not `detached` (§2.4).
     pub fn release(&self, caller: &Caller) -> Vec<String> {
+        self.audit.unwatch(caller);
         self.registry
             .wired
             .values()
@@ -450,11 +454,14 @@ impl Dispatcher {
     }
 
     pub fn notices(&self) -> Vec<Notice> {
-        self.registry
+        let mut out: Vec<Notice> = self
+            .registry
             .wired
             .values()
             .flat_map(|w| w.connector.notices())
-            .collect()
+            .collect();
+        out.extend(self.audit.notices());
+        out
     }
 
     /// Answer one drained request against one guest's capability set, with
@@ -500,11 +507,26 @@ impl Dispatcher {
             }
         };
         let cap = call_capability(&req.call);
+        // Taken before the decision so a refusal is reported like a call
+        // that went through (`audit.rs`). `None` unless a root is watching.
+        let ticket = self
+            .audit
+            .ticket(caller, caps, &req.call, &cap, req.args.as_ref());
+        let answered = |ticket: Option<audit::Ticket>, stage: &str, reply: Reply| {
+            if let Some(t) = ticket {
+                t.settle(stage, &reply.status, reply.detail.as_deref());
+            }
+            Routed::Answered(reply)
+        };
         if !caps.holds(&cap) {
-            return Routed::Answered(Reply::denied(
-                req.tok,
-                format!("'{}' is outside this instance's grants", req.call),
-            ));
+            return answered(
+                ticket,
+                "grant",
+                Reply::denied(
+                    req.tok,
+                    format!("'{}' is outside this instance's grants", req.call),
+                ),
+            );
         }
         // The scope on each grant that lets this call through, for a
         // connector that scopes per node. Collected here because only the
@@ -522,17 +544,48 @@ impl Dispatcher {
         // `host:capabilities/list`, and an auditor granted that and nothing
         // else can report what a swarm reaches without reaching any of it.
         if req.call == CAPABILITIES_LIST {
-            return Routed::Answered(Reply::ok(req.tok, self.capabilities(caps)));
+            return answered(
+                ticket,
+                "connector",
+                Reply::ok(req.tok, self.capabilities(caps)),
+            );
         }
         // The other half of consent.md §10, and here for the same reason.
         if req.call == REQUEST_GRANT {
-            return Routed::Answered(self.request_grant(caps, req.tok, req.args.as_ref()));
+            let reply = self.request_grant(caps, req.tok, req.args.as_ref());
+            return answered(ticket, "connector", reply);
+        }
+        // The audit itself: answered here because only the dispatcher sees
+        // every call, and gated twice -- the grant above, and `audit.rs`'s
+        // rule that only a provenance root may watch.
+        if req.call == CAPABILITIES_AUDIT {
+            let stop = req
+                .args
+                .as_ref()
+                .and_then(|a| a.as_map())
+                .and_then(|m| m.iter().find(|(k, _)| k.as_str() == Some("stop")))
+                .and_then(|(_, v)| v.as_bool())
+                .unwrap_or(false);
+            let reply = if stop {
+                self.audit.unwatch(&caller);
+                Reply::ok(req.tok, rmpv::Value::Boolean(true))
+            } else {
+                match self.audit.watch(caller, caps, req.args.as_ref()) {
+                    Ok(v) => Reply::ok(req.tok, v),
+                    Err(why) => Reply::denied(req.tok, why),
+                }
+            };
+            return answered(ticket, "grant", reply);
         }
         let Some(wired) = self.registry.resolve(&req.call) else {
-            return Routed::Answered(Reply::denied(
-                req.tok,
-                format!("no connector is wired for '{}' in this process", req.call),
-            ));
+            return answered(
+                ticket,
+                "wiring",
+                Reply::denied(
+                    req.tok,
+                    format!("no connector is wired for '{}' in this process", req.call),
+                ),
+            );
         };
         Routed::Call(PendingCall {
             caller,
@@ -543,6 +596,7 @@ impl Dispatcher {
             args: req.args,
             connector: Arc::clone(&wired.connector),
             scope: wired.scope.clone(),
+            ticket,
         })
     }
 }
@@ -554,6 +608,10 @@ pub const CAPABILITIES_LIST: &str = "capabilities/list";
 /// alone reports without being able to ask — an auditor and a petitioner are
 /// different grants.
 pub const REQUEST_GRANT: &str = "capabilities/request_grant";
+/// The capability audit (`audit.rs`): the root program watching every call
+/// made below it, allowed or refused. Its own name, not under `list`, so an
+/// inventory grant is not a surveillance grant.
+pub const CAPABILITIES_AUDIT: &str = "capabilities/audit";
 
 /// Where a grant request goes, and what the root's ceiling is.
 ///
@@ -741,6 +799,7 @@ pub struct PendingCall {
     args: Option<rmpv::Value>,
     connector: Arc<dyn Connector>,
     scope: Option<Scope>,
+    ticket: Option<audit::Ticket>,
 }
 
 impl PendingCall {
@@ -787,13 +846,14 @@ impl PendingCall {
             args,
             connector,
             scope,
+            ticket,
         } = self;
         let asker = Asker {
             caller,
             grants: &grants,
             unscoped,
         };
-        match connector.call_as(&asker, &call, args, scope.as_ref()).await {
+        let reply = match connector.call_as(&asker, &call, args, scope.as_ref()).await {
             Ok(value) => {
                 let mut blobs = Vec::new();
                 let value = drt_hostcall::lift_columns(value, &mut blobs);
@@ -808,7 +868,11 @@ impl PendingCall {
                 Status::Denied => Reply::denied(tok, e.detail),
                 _ => Reply::error(tok, e.detail),
             },
+        };
+        if let Some(t) = ticket {
+            t.settle("connector", &reply.status, reply.detail.as_deref());
         }
+        reply
     }
 }
 

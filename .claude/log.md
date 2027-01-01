@@ -806,3 +806,20 @@ hosts is the other way, and the line to add. The switch grants nothing alone.
 entry above and the first fragment said it did, which was wrong.
 
 Still open, for the owner: the pull request waits for them, not in the queue.
+
+## 2027-01-01 run: capability audit for the root program
+
+Plan: Michael asked (relayed, run unattended) for a meta capability that
+lets the root program see every capability call below it, for
+Discofetch's slot timeline, stacked on PR 173 (issue 172) and shipped in
+a full dev build. Hook point: `Dispatcher::route_as`, the one place every
+call's grant decision is made. One branch, claude/project-thread-3kt15n,
+based on claude/project-thread-dintiy.
+
+Done: `capabilities/audit` in `crates/drt-connector/src/audit.rs`;
+events ride the existing connector-notice path onto the root's queue.
+Only a provenance root may watch. Test: `crates/drt/tests/capability_audit.rs`.
+
+Learned: a plugin cannot do this. A plugin is a connector, reached only
+after the dispatcher granted the call, so it never sees a refusal and
+never sees another family's calls.
