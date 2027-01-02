@@ -790,3 +790,8 @@ build cut from a branch without this can still delete dev.104.
 Next: `.github/` is an owner path, so the pull request targets `main` and waits
 for the owner; then `main` is merged into `dev`. When the installer moves to
 another build, change the name in `DEV_PINNED`.
+
+Same pull request, 2027-01-02: `DEV_PINNED` also names v0.8.1-dev.106, which
+the installer moves to next, and v0.8.1-dev.102, which the live installer
+still downloads (read from the site that day). Drop a name once the live
+installer is past it.

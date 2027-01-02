@@ -1194,8 +1194,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           DEV_KEEP: 10
           # Builds that something in use downloads by name: Discofetch's
-          # installer. Kept whatever their age. Separate them by spaces.
-          DEV_PINNED: v0.8.1-dev.104
+          # installer, live or about to be. Kept whatever their age. Separate
+          # them by spaces, and drop one once the live installer is past it.
+          DEV_PINNED: v0.8.1-dev.102 v0.8.1-dev.104 v0.8.1-dev.106
         run: |
           set -eu
           gh release list --limit 200 --json tagName,createdAt \
