@@ -597,6 +597,8 @@ pub(crate) fn enabled_features() -> Vec<&'static str> {
     feature!("netcheck");
     feature!("numeric");
     feature!("p2p");
+    // Experimental and in no profile, so a build with it is `custom`.
+    feature!("parallel");
     feature!("plugins");
     feature!("relay");
     feature!("runtime");

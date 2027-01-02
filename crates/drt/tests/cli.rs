@@ -426,7 +426,7 @@ fn every_profile_name_is_a_feature_the_binary_probes() {
 #[test]
 fn profile_matches_its_manifest() {
     const PROFILES: [&str; 4] = ["full", "slim", "wasi", "web"];
-    const LEAVES: [&str; 33] = [
+    const LEAVES: [&str; 34] = [
         "aloelite",
         "cli",
         "connector-aloecrypt",
@@ -449,6 +449,8 @@ fn profile_matches_its_manifest() {
         "netcheck",
         "numeric",
         "p2p",
+        // Experimental, in no profile: a build with it reports `custom`.
+        "parallel",
         "plugins",
         // A test dependency expressed as a feature: dev-dependencies cannot be
         // optional, and a shipping feature must not carry crates only its tests
@@ -557,6 +559,7 @@ fn profile_matches_its_manifest() {
     feature!("netcheck");
     feature!("numeric");
     feature!("p2p");
+    feature!("parallel");
     feature!("plugins");
     feature!("relay");
     feature!("runtime");
