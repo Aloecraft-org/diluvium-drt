@@ -24,7 +24,7 @@
       "dv_abi": 2,
       "diluvium": "176f467f70517d3e55804fb5d2640f3c39efc39f",
       "diluvium_build": null,
-      "diluvium_version": "0.17.4",
+      "diluvium_version": "0.17.5-dev.26",
       "connectors": {
         "full": [
           "time",
@@ -99,7 +99,7 @@
       "upgrading": null,
       "latest": false,
       "sections": {},
-      "notes_md": "## [0.8.1] - unreleased\n\n`v0.8.1` &middot; dv ABI 2 &middot; diluvium `176f467f7051` (v0.17.4)\n\n**Unreleased.** The follow-up to 0.8.0; the changes merged so far\nare listed below.\n\n### Connectors\n\n- `full`: `time`, `fs`, `crypto`, `aloecrypt`, `sql`, `ssh`, `rest`, `ssmtp`, `ldap`, `xmpp`, `exec`, `data`, `socket`, `ws`, `net`, `kv`, `listen`\n- `slim`: `time`, `fs`, `crypto`, `aloecrypt`, `listen`\n- `wasi`: `time`, `fs`, `crypto`, `aloecrypt`, `sql`, `listen`\n- `web`: `time`, `fs`, `crypto`, `aloecrypt`\n\n### Core features\n\n- `full`: `regex`, `json`, `msgpack`, `snapshot`, `numeric`\n- `slim`: `regex`, `json`, `msgpack`, `snapshot`\n- `wasi`: `regex`, `json`, `msgpack`, `snapshot`\n- `web`: `regex`, `json`, `msgpack`, `snapshot`, `numeric`\n"
+      "notes_md": "## [0.8.1] - unreleased\n\n`v0.8.1` &middot; dv ABI 2 &middot; diluvium `176f467f7051` (v0.17.5-dev.26)\n\n**Unreleased.** The follow-up to 0.8.0; the changes merged so far\nare listed below.\n\n### Connectors\n\n- `full`: `time`, `fs`, `crypto`, `aloecrypt`, `sql`, `ssh`, `rest`, `ssmtp`, `ldap`, `xmpp`, `exec`, `data`, `socket`, `ws`, `net`, `kv`, `listen`\n- `slim`: `time`, `fs`, `crypto`, `aloecrypt`, `listen`\n- `wasi`: `time`, `fs`, `crypto`, `aloecrypt`, `sql`, `listen`\n- `web`: `time`, `fs`, `crypto`, `aloecrypt`\n\n### Core features\n\n- `full`: `regex`, `json`, `msgpack`, `snapshot`, `numeric`\n- `slim`: `regex`, `json`, `msgpack`, `snapshot`\n- `wasi`: `regex`, `json`, `msgpack`, `snapshot`\n- `web`: `regex`, `json`, `msgpack`, `snapshot`, `numeric`\n"
     },
     {
       "version": "0.8.0",

@@ -74,9 +74,9 @@ clap_complete = "4"
 # The language, from its own repo — diluvium/diluvium-sys stay there,
 # versioned with the header (SPEC.md §2). The -sys build compiles the
 # amalgamated C core from the checkout, so a C toolchain is required.
-# Experimental (PR 177): the diluvium branch with turns and dv_stop. Back to
-# a tag before anything here merges.
-diluvium = { git = "https://github.com/Aloecraft-org/diluvium", branch = "claude/project-thread-l5d0m9" }
+# Experimental (PR 177): the dev build with turns and dv_stop (diluvium
+# PR 67). Back to a release tag before anything here merges.
+diluvium = { git = "https://github.com/Aloecraft-org/diluvium", tag = "v0.17.5-dev.26" }
 
 # The transport layer: one Transport trait over TCP/WebSocket/WebRTC/SSH,
 # schemes gated per platform as typed refusals (SPEC.md §9; `ssh` is
