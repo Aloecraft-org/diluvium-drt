@@ -18,14 +18,31 @@ fn from() -> drt_config::peer::Sender {
     drt_config::peer::Sender::runtime(drt_config::project::NodePath::root())
 }
 
+/// `DRT_TEST_DRIVE_THREADS=N` runs this suite on the split drive
+/// (`Swarm::set_drive_threads`), so the same tests check both drives.
+fn threads<H: drt_swarm::swarm::SwarmHost>(mut sw: Swarm<H>) -> Swarm<H> {
+    if let Some(n) = std::env::var("DRT_TEST_DRIVE_THREADS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        sw.set_drive_threads(n);
+    }
+    sw
+}
+
 fn swarm() -> Swarm<StepHost> {
     let engine = Arc::new(DiluviumEngine::new().unwrap());
-    Swarm::new(engine, StepHost::new())
+    threads(Swarm::new(engine, StepHost::new()))
 }
 
 fn swarm_with(max_instances: u32, spawns_per_step: u32) -> Swarm<StepHost> {
     let engine = Arc::new(DiluviumEngine::new().unwrap());
-    Swarm::with_limits(engine, StepHost::new(), max_instances, spawns_per_step)
+    threads(Swarm::with_limits(
+        engine,
+        StepHost::new(),
+        max_instances,
+        spawns_per_step,
+    ))
 }
 
 fn lifecycle_caps() -> Vec<Grant> {
@@ -275,6 +292,91 @@ fn a_kill_takes_the_subtree_and_only_an_ancestor_may_ask() {
     let log = drain_out(&mut sw, root, "log");
     assert_eq!(event_name(&log[0]), "denied");
     assert_eq!(detail(&log[0]), "not a descendant");
+}
+
+#[test]
+fn a_kill_lands_on_a_child_that_never_waits() {
+    // The child never parks and hides its loop inside a pcall. Each step it
+    // runs one turn (TURN_CHECKS) and hands the thread back, so the
+    // parent's kill is read and lands. Before turns the first step here
+    // never returned. Runs on the split drive too (DRT_TEST_DRIVE_THREADS).
+    kill_lands_on("while true do pcall(function() while true do end end) end");
+}
+
+#[test]
+fn a_kill_lands_on_a_child_looping_in_its_own_coroutine() {
+    // Before diluvium v0.17.5-dev.27 a turn could not leave a coroutine the
+    // program made, so this child never handed back and the whole swarm,
+    // parent included, froze in its first step.
+    kill_lands_on("local co = coroutine.wrap(function() while true do end end) co()");
+}
+
+#[test]
+fn a_child_stuck_where_it_cannot_hand_back_ends_and_the_swarm_goes_on() {
+    // A loop inside a sort comparator cannot yield its turn. The core ends
+    // the program after 100 turns it could not take, instead of the whole
+    // process freezing with it.
+    let mut sw = swarm();
+    let root = sw
+        .root(SUPERVISOR.as_bytes(), lifecycle_caps(), Budget::default())
+        .unwrap();
+    sw.step();
+    push_value(
+        &mut sw,
+        root,
+        "requests",
+        &spawn_request(
+            "table.sort({3, 2, 1}, function() while true do end end)",
+            &[],
+            None,
+        ),
+    );
+    let started = std::time::Instant::now();
+    settle(&mut sw, 200);
+    assert_eq!(sw.alive(), 1, "the child was ended");
+    let log = drain_out(&mut sw, root, "log");
+    assert_eq!(event_name(&log[1]), "faulted");
+    assert!(detail(&log[1]).contains("cannot hand it back"));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "ended in turns, not a hang"
+    );
+}
+
+fn kill_lands_on(runaway: &str) {
+    let mut sw = swarm();
+    let root = sw
+        .root(SUPERVISOR.as_bytes(), lifecycle_caps(), Budget::default())
+        .unwrap();
+    sw.step();
+    push_value(
+        &mut sw,
+        root,
+        "requests",
+        &spawn_request(runaway, &[], None),
+    );
+    let started = std::time::Instant::now();
+    settle(&mut sw, 5);
+    assert_eq!(sw.alive(), 2, "the runaway is running");
+    let log = drain_out(&mut sw, root, "log");
+    let child = field(&log[0], "id").unwrap().as_u64().unwrap() as u32;
+    push_value(
+        &mut sw,
+        root,
+        "requests",
+        &rmpv::Value::Map(vec![
+            ("op".into(), "kill".into()),
+            ("id".into(), rmpv::Value::from(child)),
+        ]),
+    );
+    settle(&mut sw, 5);
+    assert_eq!(sw.alive(), 1, "the kill landed");
+    let log = drain_out(&mut sw, root, "log");
+    assert_eq!(detail(&log[0]), "killed");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "ten steps of turns, not a hang"
+    );
 }
 
 #[test]

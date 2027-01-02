@@ -47,8 +47,8 @@ use drt_caps::CapSet;
 use drt_connector::{Caller, Dispatcher, Routed};
 use drt_hostcall::Reply;
 
-use crate::engine::{Instance, QueueHandle};
-use crate::swarm::{Driven, SwarmHost};
+use crate::engine::{EngineError, Instance, QueueHandle, Step};
+use crate::swarm::{Begin, Driven, SwarmHost};
 use crate::InstanceId;
 
 /// The queue names `doc/Host.md` fixes so guests are portable between hosts.
@@ -309,6 +309,37 @@ impl<H: SwarmHost> SwarmHost for PumpHost<H> {
         self.pump.poll();
         self.pump.pump(id, caps, &self.dispatcher, inst);
         let driven = self.inner.drive(id, caps, inst);
+        if matches!(driven, Driven::Alive) {
+            self.pump.pump(id, caps, &self.dispatcher, inst);
+        }
+        driven
+    }
+
+    /// `drive` split at the engine call: the first pump and the inner
+    /// host's `begin` here, the inner `end` and the second pump in `end`,
+    /// so a split drive pumps exactly when a whole one does.
+    fn begin(&mut self, id: InstanceId, caps: &CapSet, inst: &mut dyn Instance) -> Begin {
+        self.pump.poll();
+        self.pump.pump(id, caps, &self.dispatcher, inst);
+        match self.inner.begin(id, caps, inst) {
+            Begin::Driven(driven) => {
+                if matches!(driven, Driven::Alive) {
+                    self.pump.pump(id, caps, &self.dispatcher, inst);
+                }
+                Begin::Driven(driven)
+            }
+            run => run,
+        }
+    }
+
+    fn end(
+        &mut self,
+        id: InstanceId,
+        caps: &CapSet,
+        inst: &mut dyn Instance,
+        step: Result<Step, EngineError>,
+    ) -> Driven {
+        let driven = self.inner.end(id, caps, inst, step);
         if matches!(driven, Driven::Alive) {
             self.pump.pump(id, caps, &self.dispatcher, inst);
         }

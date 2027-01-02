@@ -15,7 +15,10 @@ on.
   v0.17.1 on this machine reproduced the previous file's 92,576 exactly,
   so the method still measures what the old file measured. Resident heap
   per agent is 96,724 B in the C and 96,772 in DRT: the core's own
-  growth, which DRT follows byte for byte.
+  growth, which DRT follows byte for byte. On the experimental pin
+  (diluvium `eb348fb3`, turns and stop) the two resident fields were
+  retaken from `swarm_bench` built there: 96,796 B in the C and 96,844 in
+  DRT. The timing fields are still the `da9bbdf7` capture.
 
   **One deliberate difference from DRT, named in `check-fidelity.py`
   rather than absorbed by a tolerance.** DRT opens every source instance
@@ -265,3 +268,19 @@ this baseline is captured rather than quoted.
 **So: compare DRT against this file, never against the numbers in
 `doc/Benchmarks.md`.** Re-capture it whenever the machine or the diluvium
 revision changes.
+
+## Experimental: the parallel drive and ego-proc actors
+
+Not in diluvium's `swarm_bench`, so there is no C baseline. Each file
+compares DRT with itself on the same machine.
+
+- [`parallel-run.json`](parallel-run.json): `cargo run --release -p
+  drt-bench --features parallel -- --json --only <cpu|neighbour|light>
+  --repeat 5`. The swarm is run with 1, 2 and 4 drive threads
+  (`Swarm::set_drive_threads`). `cpu` is 64 loop jobs on 8 agents,
+  `neighbour` is one long job beside 8 one-step jobs, and `light` is the
+  16-byte echo.
+- [`ego-actor-run.json`](ego-actor-run.json): `bench/ego-actor`, the
+  same workloads with one diluvium instance per ego-proc actor, on a
+  4-worker tokio runtime. It is its own workspace because ego_proc's build
+  needs `protoc`. It is a median of five runs by hand.

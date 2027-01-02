@@ -12,9 +12,21 @@ use drt_swarm::engine::diluvium_engine::DiluviumEngine;
 use drt_swarm::swarm::{StepHost, Swarm};
 use drt_swarm::InstanceId;
 
+/// `DRT_TEST_DRIVE_THREADS=N` runs this suite on the split drive
+/// (`Swarm::set_drive_threads`), so the same tests check both drives.
+fn threads<H: drt_swarm::swarm::SwarmHost>(mut sw: Swarm<H>) -> Swarm<H> {
+    if let Some(n) = std::env::var("DRT_TEST_DRIVE_THREADS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        sw.set_drive_threads(n);
+    }
+    sw
+}
+
 fn swarm() -> Swarm<StepHost> {
     let engine = Arc::new(DiluviumEngine::new().unwrap());
-    Swarm::new(engine, StepHost::new())
+    threads(Swarm::new(engine, StepHost::new()))
 }
 
 fn settle(sw: &mut Swarm<StepHost>, steps: usize) {
