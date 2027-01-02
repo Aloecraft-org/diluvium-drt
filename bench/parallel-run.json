@@ -1,0 +1,35 @@
+{
+  "tool": "drt_bench",
+  "repeat": 5,
+  "scale": 1.0,
+  "features": [
+    "parallel"
+  ],
+  "cases": {
+    "cpu": {
+      "agents": 8.0,
+      "jobs": 64.0,
+      "t1_jobs_per_s": 525.9845662649903,
+      "t1_speedup": 1.0,
+      "t2_jobs_per_s": 751.1067616813591,
+      "t2_speedup": 1.5915789134970557,
+      "t4_jobs_per_s": 1454.6464863559613,
+      "t4_speedup": 2.894207390498155
+    },
+    "neighbour": {
+      "small_agents": 8.0,
+      "t1_long_answered_ms": 47.068343999999996,
+      "t1_small_answered_ms": 47.066159000000006,
+      "t2_long_answered_ms": 36.287725,
+      "t2_small_answered_ms": 36.282323999999996,
+      "t4_long_answered_ms": 43.151772,
+      "t4_small_answered_ms": 43.148863000000006
+    },
+    "light": {
+      "agents": 64.0,
+      "t1_us_per_roundtrip": 2.734765869140625,
+      "t2_us_per_roundtrip": 5.0067333984375,
+      "t4_us_per_roundtrip": 4.3960986328125
+    }
+  }
+}

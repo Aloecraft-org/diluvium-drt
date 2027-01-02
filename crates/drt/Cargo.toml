@@ -182,7 +182,7 @@ libc = "0.2"
 # connector is its own gate so a profile is a feature list, not a fork.
 default = ["slim"]
 slim = ["connector-time", "connector-fs", "connector-crypto", "connector-aloecrypt", "listen", "cli"]
-full = ["slim", "aloelite", "connector-ssh", "connector-sql", "connector-rest", "connector-ssmtp", "connector-ldap", "connector-xmpp", "connector-exec", "connector-socket", "connector-ws", "connector-net", "connector-kv", "connector-data", "plugins", "bridge", "tunnel", "relay", "stun", "netcheck", "turn", "wireguard", "webrtc", "numeric", "sshd", "p2p"]
+full = ["slim", "aloelite", "connector-ssh", "connector-sql", "connector-rest", "connector-ssmtp", "connector-ldap", "connector-xmpp", "connector-exec", "connector-socket", "connector-ws", "connector-net", "connector-kv", "connector-data", "plugins", "bridge", "tunnel", "relay", "stun", "netcheck", "turn", "wireguard", "webrtc", "numeric", "sshd", "p2p", "parallel"]
 # The portable build (doc/Wasm.md D2): what `drt` carries on
 # wasm32-wasip2, under wasmtime. Every connector here compiles for that
 # target with no source change and is exercised by the examples gate
@@ -383,6 +383,9 @@ wireguard = ["drt-net/wireguard", "dep:gotatun", "dep:ipnetwork", "dep:base64", 
 # measured at +75 KB on a native embedder; `slim` and `wasi` stay without
 # it. `buildinfo`'s `features` says which a binary has, read off the core.
 numeric = ["drt-swarm/numeric"]
+# Experimental: `DRT_DRIVE_THREADS=N` drives a step's instances on N
+# threads (drt-swarm's `parallel`). In no profile; native only.
+parallel = ["drt-swarm/parallel"]
 # The `webrtc` block inside `drt start`: a browser reaches this process
 # directly over a data channel and the host carries Wisp v1 streams to the
 # block's scope (src/webrtc.rs, doc/BrowserAccess.md). In `full` by the

@@ -14,7 +14,7 @@ carries in the release. See `doc/Release.md`.
 
 ## [0.8.1] - unreleased
 
-`v0.8.1` &middot; dv ABI 2 &middot; diluvium `da9bbdf77a48` (v0.17.4)
+`v0.8.1` &middot; dv ABI 2 &middot; diluvium `eb348fb33714` (v0.17.5-dev.28)
 
 **Unreleased.** The follow-up to 0.8.0; the changes merged so far
 are listed below.

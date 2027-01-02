@@ -1,0 +1,16 @@
+{
+  "tool": "drt_ego_actor_bench",
+  "repeat": 5,
+  "workers": 4,
+  "ego_proc": "claude/project-thread-l5d0m9 624d857",
+  "cases": {
+    "ego": {
+      "cpu_w4_jobs_per_s": 1496.883406886052,
+      "neighbour_long_answered_ms": 48.246035,
+      "neighbour_small_answered_ms": 0.26715099999999997,
+      "tick10ms_us_per_roundtrip": 9998.879315,
+      "wake_one_thread_us_per_roundtrip": 5.636591500000001,
+      "wake_us_per_roundtrip": 50.894226499999995
+    }
+  }
+}

@@ -13,6 +13,7 @@
 //! fails only when a scenario stops making progress inside its deadline.
 
 mod guests;
+mod parallel;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::BTreeMap;
@@ -189,7 +190,22 @@ fn fanout(
     deadline: Duration,
     worker_budget: u64,
 ) -> Result<(Swm, InstanceId, usize), Stalled> {
+    fanout_on(worker, n, rate, wake, deadline, worker_budget, 1)
+}
+
+/// [`fanout`] with the swarm's drive threads set (the experimental split
+/// drive, `Swarm::set_drive_threads`). 1 is the classic loop.
+fn fanout_on(
+    worker: &str,
+    n: usize,
+    rate: u32,
+    wake: bool,
+    deadline: Duration,
+    worker_budget: u64,
+    threads: usize,
+) -> Result<(Swm, InstanceId, usize), Stalled> {
     let mut sw = Swarm::with_limits(engine(), StepHost::new(), (n + 8) as u32, rate);
+    sw.set_drive_threads(threads);
     let src = guests::supervisor(
         n,
         worker,
@@ -823,6 +839,9 @@ fn main() -> ExitCode {
         ("queue", queue),
         ("step", step_cost),
         ("roster", roster),
+        ("cpu", parallel::cpu),
+        ("neighbour", parallel::neighbour),
+        ("light", parallel::light),
     ];
 
     let mut cases: BTreeMap<String, Case> = BTreeMap::new();

@@ -31,6 +31,7 @@
 //! process-local index would make every stored snapshot untranslatable.
 
 pub mod engine;
+pub mod parallel;
 pub mod pump;
 pub mod refs;
 pub mod snapshot;
@@ -51,3 +52,12 @@ pub const REQUEST_CAP_BYTES: usize = 32 * 1024;
 /// that work, not on memory, which the instance's own budget already
 /// covers.
 pub const MAX_ENDPOINTS: usize = 256;
+
+/// Checks an instance makes before it hands the swarm its thread back,
+/// parked or not (diluvium's `dv_set_turn`). Diluvium makes a check at each
+/// loop back-jump and each call to a Lua function, so recursion with no
+/// loop is caught too. What it buys: a program that never waits still lets
+/// the rest of the step happen, and a kill asked for meanwhile lands within
+/// one turn. What it costs: a counter going down at each check, no hook, and
+/// one step per turn for a program that computes for longer than this.
+pub const TURN_CHECKS: u64 = 100_000;

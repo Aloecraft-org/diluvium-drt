@@ -1,0 +1,25 @@
+# One diluvium instance per ego-proc actor, benchmarked beside drt-bench's
+# split-drive scenarios. Its own workspace on purpose: ego_proc's build
+# script needs `protoc`, and the main workspace's `--all-features` CI
+# must not. See bench/README.md.
+[package]
+name = "drt-ego-actor-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+drt-swarm = { path = "../../crates/drt-swarm" }
+drt-config = { path = "../../crates/drt-config" }
+ego_proc = { git = "https://github.com/Aloecraft-org/ego-proc", branch = "claude/project-thread-l5d0m9" }
+ego_platform = { git = "https://github.com/Aloecraft-org/ego-platform" }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+anyhow = "1"
+uuid = "1"
+rmpv = "1"
+serde_json = "1"
+
+[profile.release]
+debug = false

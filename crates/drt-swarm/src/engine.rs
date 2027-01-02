@@ -111,6 +111,11 @@ pub enum Step {
     Parked(WaitSet),
     /// Ran to completion.
     Done,
+    /// Used its turn ([`crate::TURN_CHECKS`]) without parking or
+    /// finishing. Neither parked nor done: [`Instance::continue_turn`] goes
+    /// on from the same instruction, and until then the instance is in the
+    /// middle of running, so it cannot be snapshotted.
+    Yielded,
 }
 
 /// What happened to a push. A full or disabled queue is an ordinary answer,
@@ -288,6 +293,11 @@ pub trait Instance: MaybeSend {
     fn resume(&mut self, fired: QueueHandle) -> Result<Step, EngineError>;
     /// Resume because the wait's timeout elapsed, on the caller's clock.
     fn resume_timeout(&mut self) -> Result<Step, EngineError>;
+    /// Go on after [`Step::Yielded`]. An engine without turns never yields
+    /// one, so the default is never reached.
+    fn continue_turn(&mut self) -> Result<Step, EngineError> {
+        Err(EngineError::Engine("this engine has no turns".into()))
+    }
     /// What a parked instance is waiting for — the restored-instance entry
     /// point, and `None` when the instance is not parked.
     fn current_wait(&mut self) -> Option<WaitSet>;
@@ -586,6 +596,7 @@ pub mod diluvium_engine {
             match step {
                 diluvium::Step::Parked(w) => Step::Parked(self.lift_wait(&w)),
                 diluvium::Step::Done => Step::Done,
+                diluvium::Step::Yielded => Step::Yielded,
             }
         }
     }
@@ -598,6 +609,8 @@ pub mod diluvium_engine {
             },
             diluvium::Error::Program(msg) => EngineError::Program(msg),
             diluvium::Error::SnapshotMismatch(msg) => EngineError::SnapshotMismatch(msg),
+            // Ended by a stop: a program outcome, reported as the program's.
+            diluvium::Error::Stopped(msg) => EngineError::Program(msg),
             other => EngineError::Engine(other.to_string()),
         }
     }
@@ -616,8 +629,12 @@ pub mod diluvium_engine {
         if unsafe_debug {
             cfg = cfg.unsafe_debug(true);
         }
-        // The counting hook goes on only when a bound is stated; 0 is the
-        // ABI's "no limit", so an unstated half of a stated budget maps to it.
+        // Every instance takes turns, so a loop that never waits still hands
+        // the swarm back its thread, and a kill asked for meanwhile lands
+        // between two turns. Not a budget: nothing ends when a turn does.
+        cfg = cfg.turn(crate::TURN_CHECKS);
+        // The budget goes on only when a bound is stated; 0 is the ABI's
+        // "no limit", so an unstated half of a stated budget maps to it.
         if budget.instructions.is_some() || budget.memory_kb.is_some() {
             cfg.budget(
                 budget.instructions.unwrap_or(0),
@@ -767,6 +784,11 @@ pub mod diluvium_engine {
 
         fn resume_timeout(&mut self) -> Result<Step, EngineError> {
             let step = self.inner.resume_timeout().map_err(lift_error)?;
+            Ok(self.lift_step(step))
+        }
+
+        fn continue_turn(&mut self) -> Result<Step, EngineError> {
+            let step = self.inner.continue_turn().map_err(lift_error)?;
             Ok(self.lift_step(step))
         }
 
