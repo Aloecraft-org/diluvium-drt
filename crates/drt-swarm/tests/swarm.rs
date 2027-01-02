@@ -311,6 +311,38 @@ fn a_kill_lands_on_a_child_looping_in_its_own_coroutine() {
     kill_lands_on("local co = coroutine.wrap(function() while true do end end) co()");
 }
 
+#[test]
+fn a_child_stuck_where_it_cannot_hand_back_ends_and_the_swarm_goes_on() {
+    // A loop inside a sort comparator cannot yield its turn. The core ends
+    // the program after 100 turns it could not take, instead of the whole
+    // process freezing with it.
+    let mut sw = swarm();
+    let root = sw
+        .root(SUPERVISOR.as_bytes(), lifecycle_caps(), Budget::default())
+        .unwrap();
+    sw.step();
+    push_value(
+        &mut sw,
+        root,
+        "requests",
+        &spawn_request(
+            "table.sort({3, 2, 1}, function() while true do end end)",
+            &[],
+            None,
+        ),
+    );
+    let started = std::time::Instant::now();
+    settle(&mut sw, 200);
+    assert_eq!(sw.alive(), 1, "the child was ended");
+    let log = drain_out(&mut sw, root, "log");
+    assert_eq!(event_name(&log[1]), "faulted");
+    assert!(detail(&log[1]).contains("cannot hand it back"));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "ended in turns, not a hang"
+    );
+}
+
 fn kill_lands_on(runaway: &str) {
     let mut sw = swarm();
     let root = sw

@@ -16,8 +16,8 @@ on.
   so the method still measures what the old file measured. Resident heap
   per agent is 96,724 B in the C and 96,772 in DRT: the core's own
   growth, which DRT follows byte for byte. On the experimental pin
-  (diluvium `796a654a`, turns and stop) the two resident fields were
-  retaken from `swarm_bench` built there: 96,788 B in the C and 96,836 in
+  (diluvium `eb348fb3`, turns and stop) the two resident fields were
+  retaken from `swarm_bench` built there: 96,796 B in the C and 96,844 in
   DRT. The timing fields are still the `da9bbdf7` capture.
 
   **One deliberate difference from DRT, named in `check-fidelity.py`
