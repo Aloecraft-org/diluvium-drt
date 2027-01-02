@@ -52,3 +52,12 @@ pub const REQUEST_CAP_BYTES: usize = 32 * 1024;
 /// that work, not on memory, which the instance's own budget already
 /// covers.
 pub const MAX_ENDPOINTS: usize = 256;
+
+/// VM instructions an instance runs before it hands the swarm its thread
+/// back, parked or not (diluvium's `dv_set_turn`). What it buys: a program
+/// in a loop that never waits still lets the rest of the step happen, and a
+/// kill asked for meanwhile lands within one turn. What it costs: a count
+/// hook on every instance, fired every 1,000 instructions, and one step
+/// per turn for a program that computes for longer than this. Around a few
+/// milliseconds of Lua on current hardware.
+pub const TURN_INSTRUCTIONS: u64 = 1_000_000;

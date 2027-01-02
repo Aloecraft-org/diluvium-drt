@@ -295,6 +295,48 @@ fn a_kill_takes_the_subtree_and_only_an_ancestor_may_ask() {
 }
 
 #[test]
+fn a_kill_lands_on_a_child_that_never_waits() {
+    // The child never parks and hides its loop inside a pcall. Each step it
+    // runs one turn (TURN_INSTRUCTIONS) and hands the thread back, so the
+    // parent's kill is read and lands. Before turns the first step here
+    // never returned. Runs on the split drive too (DRT_TEST_DRIVE_THREADS).
+    let mut sw = swarm();
+    let root = sw
+        .root(SUPERVISOR.as_bytes(), lifecycle_caps(), Budget::default())
+        .unwrap();
+    sw.step();
+    let runaway = "while true do pcall(function() while true do end end) end";
+    push_value(
+        &mut sw,
+        root,
+        "requests",
+        &spawn_request(runaway, &[], None),
+    );
+    let started = std::time::Instant::now();
+    settle(&mut sw, 5);
+    assert_eq!(sw.alive(), 2, "the runaway is running");
+    let log = drain_out(&mut sw, root, "log");
+    let child = field(&log[0], "id").unwrap().as_u64().unwrap() as u32;
+    push_value(
+        &mut sw,
+        root,
+        "requests",
+        &rmpv::Value::Map(vec![
+            ("op".into(), "kill".into()),
+            ("id".into(), rmpv::Value::from(child)),
+        ]),
+    );
+    settle(&mut sw, 5);
+    assert_eq!(sw.alive(), 1, "the kill landed");
+    let log = drain_out(&mut sw, root, "log");
+    assert_eq!(detail(&log[0]), "killed");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "ten steps of turns, not a hang"
+    );
+}
+
+#[test]
 fn the_spawn_limit_is_a_rate_not_a_filter() {
     let mut sw = swarm_with(0, 2);
     let root = sw

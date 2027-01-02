@@ -137,7 +137,7 @@ pub trait SwarmHost {
         step: Result<Step, EngineError>,
     ) -> Driven {
         match step {
-            Ok(Step::Parked(_)) => Driven::Alive,
+            Ok(Step::Parked(_) | Step::Yielded) => Driven::Alive,
             Ok(Step::Done) => Driven::Exited,
             Err(e) => Driven::Faulted(e.to_string()),
         }
@@ -192,6 +192,8 @@ pub enum Resume {
     Fired(QueueHandle),
     /// `resume_timeout`: the wait's time ran out.
     Timeout,
+    /// `continue_turn`: it used its turn last time and goes on.
+    Continue,
 }
 
 impl Resume {
@@ -200,6 +202,7 @@ impl Resume {
             Resume::Run => inst.run(),
             Resume::Fired(q) => inst.resume(q),
             Resume::Timeout => inst.resume_timeout(),
+            Resume::Continue => inst.continue_turn(),
         }
     }
 }
@@ -228,6 +231,8 @@ pub struct StepHost {
     /// queue handles are interned per residency and a woken instance's are
     /// not the ones it parked on.
     parked: HashMap<u32, WaitSet>,
+    /// Instances that used their turn last drive and go on at the next.
+    yielded: std::collections::HashSet<u32>,
 }
 
 impl StepHost {
@@ -248,6 +253,9 @@ impl SwarmHost for StepHost {
     }
 
     fn begin(&mut self, id: InstanceId, _caps: &CapSet, inst: &mut dyn Instance) -> Begin {
+        if self.yielded.remove(&id.0) {
+            return Begin::Run(Resume::Continue);
+        }
         // Cached, or asked for — the second is the restored-instance path,
         // whose park was never returned by anything here.
         let wait = match self.parked.get(&id.0) {
@@ -289,6 +297,11 @@ impl SwarmHost for StepHost {
                 self.parked.insert(id.0, wait);
                 Driven::Alive
             }
+            Ok(Step::Yielded) => {
+                self.parked.remove(&id.0);
+                self.yielded.insert(id.0);
+                Driven::Alive
+            }
             Ok(Step::Done) => {
                 self.parked.remove(&id.0);
                 Driven::Exited
@@ -304,10 +317,12 @@ impl SwarmHost for StepHost {
     // not survive it.
     fn attached(&mut self, id: InstanceId) {
         self.parked.remove(&id.0);
+        self.yielded.remove(&id.0);
     }
 
     fn detached(&mut self, id: InstanceId) {
         self.parked.remove(&id.0);
+        self.yielded.remove(&id.0);
     }
 }
 

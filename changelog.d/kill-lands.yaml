@@ -1,0 +1,8 @@
+added:
+  - |
+    Experimental: a kill now ends a spawned program even in a loop that
+    never waits. Every program runs in turns of one million instructions
+    and hands control back between them, and a kill is read at the next
+    turn. It rides on a Diluvium branch (turns and stop), not a release.
+    A program inside a native connector call sees the kill only when
+    that call returns.

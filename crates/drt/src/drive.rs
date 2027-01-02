@@ -79,6 +79,8 @@ enum State {
         wait: WaitSet,
         deadline: Option<Instant>,
     },
+    /// Used its turn; goes on at the next tick.
+    Yielded,
     Done(Outcome),
     Failed(String),
 }
@@ -126,6 +128,13 @@ impl Solo {
             match &self.state {
                 State::Fresh => {
                     let step = self.inst.run();
+                    self.settle(step);
+                }
+                State::Yielded => {
+                    // Still answering hostcalls between turns: a program
+                    // computing for a long time may have asked for one.
+                    self.pump();
+                    let step = self.inst.continue_turn();
                     self.settle(step);
                 }
                 State::Done(outcome) => return Next::Done(*outcome),
@@ -215,6 +224,7 @@ impl Solo {
             // the same flag. Not enforcement — the program has already run
             // — but the difference between a budget that was escaped and
             // one that was escaped silently.
+            Ok(Step::Yielded) => State::Yielded,
             Ok(Step::Done) if self.inst.exceeded() => State::Done(Outcome::Exceeded),
             Ok(Step::Done) => State::Done(Outcome::Exited),
             Err(e) => State::Failed(e.to_string()),

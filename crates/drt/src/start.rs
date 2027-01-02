@@ -97,6 +97,9 @@ pub struct DeployHost {
     /// only case a timeout is a wake rate (§6.4). `None`: no floor, and a
     /// short wait works as it always has.
     park_floor: Option<Duration>,
+    /// Instances that used their turn (`drt_swarm::TURN_INSTRUCTIONS`) and
+    /// go on at their next drive. While any do, the driver does not sleep.
+    yielded: std::collections::HashSet<u32>,
 }
 
 struct Park {
@@ -185,6 +188,11 @@ impl DeployHost {
                 }
                 Err(why) => self.fault(id, why),
             },
+            Step::Yielded => {
+                self.parked.remove(&id.0);
+                self.yielded.insert(id.0);
+                Driven::Alive
+            }
             Step::Done => {
                 self.parked.remove(&id.0);
                 Driven::Exited
@@ -228,6 +236,11 @@ impl SwarmHost for DeployHost {
     }
 
     fn begin(&mut self, id: InstanceId, _caps: &CapSet, inst: &mut dyn Instance) -> Begin {
+        if self.yielded.remove(&id.0) {
+            self.tick += 1;
+            self.active.insert(id.0, self.tick);
+            return Begin::Run(Resume::Continue);
+        }
         let park = match self.parked.get(&id.0) {
             Some(Park {
                 wait: Some(wait),
@@ -323,6 +336,7 @@ impl SwarmHost for DeployHost {
     /// The slot is gone for good; so is its park.
     fn released(&mut self, id: InstanceId) {
         self.parked.remove(&id.0);
+        self.yielded.remove(&id.0);
     }
 }
 
@@ -477,6 +491,10 @@ impl DeployDriver {
     /// How long the host may sleep before the next step is due: until the
     /// earliest park deadline, and never longer than [`IDLE_TICK`].
     pub fn idle(&self) -> Duration {
+        // A program mid-computation is not idle: it goes on at once.
+        if !self.sw.host().inner().yielded.is_empty() {
+            return Duration::ZERO;
+        }
         next_deadline(self.sw.host().inner())
             .map(|d| d.saturating_duration_since(Instant::now()).min(IDLE_TICK))
             .unwrap_or(IDLE_TICK)

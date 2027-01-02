@@ -106,7 +106,7 @@ fn messages_round_trip_through_a_park() {
     for n in [1u32, 2, 3] {
         match &step {
             Step::Parked(w) => assert_eq!(w.queues(), [inbox]),
-            Step::Done => panic!("finished early"),
+            Step::Done | Step::Yielded => panic!("finished early"),
         }
         let msg = rmp_serde::to_vec(&n).unwrap();
         assert!(inst.push(inbox, &msg).unwrap().is_accepted());
