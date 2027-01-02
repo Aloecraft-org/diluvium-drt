@@ -806,3 +806,17 @@ hosts is the other way, and the line to add. The switch grants nothing alone.
 entry above and the first fragment said it did, which was wrong.
 
 Still open, for the owner: the pull request waits for them, not in the queue.
+
+## 2026-12-31, ws and net: a close before exit is sent (from a Discofetch thread)
+
+Plan: `two_processes_link_by_address_over_net` failed now and then on
+`dev`. Reproduce it, confirm the cause, fix it in the connector.
+
+Done: `ws/close` and `net/close` answer before the frame is written, and
+the process could exit first. `Connector::finish` of both now waits for
+closing connections, `CLOSE_MS` in all, and `drt run` calls it for a
+program that failed too. `changelog.d/close-before-exit.yaml`. Eight at a
+time, the test failed 37 of 5,359 runs before and 0 of 5,672 after.
+
+Not changed: `xmpp/close` has the same shape and may lose its last stanza
+the same way (read, not reproduced).

@@ -67,6 +67,11 @@ fn free_port() -> u16 {
 /// `drt start` on `program` (with `ADDRESS` bound to `address`) under
 /// `net`'s `scope`, in its own directory.
 fn start(dir: &Path, program: &str, address: &str, scope: &str) -> Child {
+    launch("start", dir, program, address, scope)
+}
+
+/// [`start`] under either verb, `start` or `run`.
+fn launch(verb: &str, dir: &Path, program: &str, address: &str, scope: &str) -> Child {
     let source = format!("local ADDRESS = '{address}'\n{program}");
     std::fs::write(dir.join("app.dlua"), source).unwrap();
     std::fs::write(
@@ -81,7 +86,7 @@ fn start(dir: &Path, program: &str, address: &str, scope: &str) -> Child {
     Command::new(env!("CARGO_BIN_EXE_drt"))
         .env("HOME", dir)
         .current_dir(dir)
-        .args(["start", "--config", "app.json"])
+        .args([verb, "--config", "app.json"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -198,5 +203,55 @@ print(s3, d3)
         text(&out).contains("grants neither listen nor open"),
         "{}",
         text(&out)
+    );
+}
+
+/// A program that fails right after its close was still told its send went,
+/// so the process stays until the far end, slow to read here, has both.
+#[test]
+fn a_program_that_fails_after_closing_still_delivers() {
+    use tokio_tungstenite::tungstenite::{accept, Message};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (heard, hears) = std::sync::mpsc::channel();
+    let far = std::thread::spawn(move || {
+        let (tcp, _) = listener.accept().unwrap();
+        let mut ws = accept(tcp).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        for _ in 0..2 {
+            // Told before the close is answered, which the next read does.
+            let _ = heard.send(ws.read().map_err(|e| e.to_string()));
+        }
+        let _ = ws.read();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let program = r#"
+local a = host.call('net/open', {address = ADDRESS})
+host.call('net/send', {handle = a.handle, data = 'last words'})
+host.call('net/close', {handle = a.handle})
+error('and then it broke')
+"#;
+    let out = finish(
+        launch(
+            "run",
+            dir.path(),
+            program,
+            &format!("ws://127.0.0.1:{port}/"),
+            &format!(
+                r#"{{"open": {{"allow": ["ws://127.0.0.1:{port}"], "allow_private": true}}}}"#
+            ),
+        ),
+        "the program",
+    );
+    assert!(!out.status.success());
+    assert!(text(&out).contains("and then it broke"), "{}", text(&out));
+    // Only what it had by the time the process was gone.
+    let heard: Vec<_> = hears.try_iter().collect();
+    far.join().unwrap();
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert_eq!(heard[0], Ok(Message::Binary(b"last words".to_vec())));
+    assert!(
+        matches!(&heard[1], Ok(Message::Close(Some(f))) if u16::from(f.code) == 1000),
+        "{heard:?}"
     );
 }

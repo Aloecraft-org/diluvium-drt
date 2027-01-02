@@ -1,0 +1,8 @@
+fixed:
+  - |
+    A program that sent a message, closed the connection and ended could
+    exit before either had gone: `ws/close` and `net/close` answer before
+    the close frame is sent. The far end saw a reset, and sometimes never
+    got the last message. `drt` now waits for closing WebSocket connections
+    when its program ends, normally one round trip, and at most 5 s in all
+    when a far end does not answer.
