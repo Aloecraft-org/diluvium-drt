@@ -92,7 +92,7 @@ releases:
     stable: true
     mirror: false
     dv_abi: 2
-    diluvium: 53fe4c8578593428105c94674e5e86298ca9b982
+    diluvium: 176f467f70517d3e55804fb5d2640f3c39efc39f
     diluvium_version: "0.17.4"
     connectors:
       full: [time, fs, crypto, aloecrypt, sql, ssh, rest, ssmtp, ldap, xmpp, exec, data, socket, ws, net, kv, listen]

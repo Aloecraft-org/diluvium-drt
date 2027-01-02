@@ -97,7 +97,7 @@ pub struct DeployHost {
     /// only case a timeout is a wake rate (§6.4). `None`: no floor, and a
     /// short wait works as it always has.
     park_floor: Option<Duration>,
-    /// Instances that used their turn (`drt_swarm::TURN_INSTRUCTIONS`) and
+    /// Instances that used their turn (`drt_swarm::TURN_CHECKS`) and
     /// go on at their next drive. While any do, the driver does not sleep.
     yielded: std::collections::HashSet<u32>,
 }
@@ -904,19 +904,25 @@ fn deployment(
     Ok((sw, root))
 }
 
-/// `DRT_DRIVE_THREADS`, the experimental parallel drive
-/// (`Swarm::set_drive_threads`). An environment variable rather than a
-/// config field on purpose: the experiment is for benchmarking, and a
-/// config field would be a promise. Unset, empty or unparsable: `None`,
-/// the classic one-at-a-time drive. A build without the `parallel`
-/// feature reads it too, and drives the split path inline.
+/// How many threads drive a step (`Swarm::set_drive_threads`). A build
+/// with the `parallel` feature (the `full` profile carries it) uses one per
+/// core unless `DRT_DRIVE_THREADS` says otherwise; `DRT_DRIVE_THREADS=1`
+/// is the classic one-at-a-time drive. A build without the feature drives
+/// one at a time unless the variable names more, and then drives the split
+/// path inline. An environment variable rather than a config field on
+/// purpose: this is experimental, and a config field would be a promise.
 fn drive_threads_from_env() -> Option<usize> {
-    std::env::var(DRIVE_THREADS_ENV)
-        .ok()?
-        .trim()
-        .parse::<usize>()
+    let asked = std::env::var(DRIVE_THREADS_ENV)
         .ok()
-        .filter(|n| *n > 1)
+        .and_then(|v| v.trim().parse::<usize>().ok());
+    let n = match asked {
+        Some(n) => n,
+        None if cfg!(feature = "parallel") => {
+            std::thread::available_parallelism().map_or(1, |n| n.get())
+        }
+        None => 1,
+    };
+    Some(n).filter(|n| *n > 1)
 }
 
 /// The text a request that outlived its grace is refused with. The C's,

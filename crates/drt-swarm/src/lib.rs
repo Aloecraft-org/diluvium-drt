@@ -53,11 +53,11 @@ pub const REQUEST_CAP_BYTES: usize = 32 * 1024;
 /// covers.
 pub const MAX_ENDPOINTS: usize = 256;
 
-/// VM instructions an instance runs before it hands the swarm its thread
-/// back, parked or not (diluvium's `dv_set_turn`). What it buys: a program
-/// in a loop that never waits still lets the rest of the step happen, and a
-/// kill asked for meanwhile lands within one turn. What it costs: a count
-/// hook on every instance, fired every 1,000 instructions, and one step
-/// per turn for a program that computes for longer than this. Around a few
-/// milliseconds of Lua on current hardware.
-pub const TURN_INSTRUCTIONS: u64 = 1_000_000;
+/// Checks an instance makes before it hands the swarm its thread back,
+/// parked or not (diluvium's `dv_set_turn`). Diluvium makes a check at each
+/// loop back-jump and each call to a Lua function, so recursion with no
+/// loop is caught too. What it buys: a program that never waits still lets
+/// the rest of the step happen, and a kill asked for meanwhile lands within
+/// one turn. What it costs: a counter going down at each check, no hook, and
+/// one step per turn for a program that computes for longer than this.
+pub const TURN_CHECKS: u64 = 100_000;

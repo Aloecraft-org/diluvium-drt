@@ -297,7 +297,7 @@ fn a_kill_takes_the_subtree_and_only_an_ancestor_may_ask() {
 #[test]
 fn a_kill_lands_on_a_child_that_never_waits() {
     // The child never parks and hides its loop inside a pcall. Each step it
-    // runs one turn (TURN_INSTRUCTIONS) and hands the thread back, so the
+    // runs one turn (TURN_CHECKS) and hands the thread back, so the
     // parent's kill is read and lands. Before turns the first step here
     // never returned. Runs on the split drive too (DRT_TEST_DRIVE_THREADS).
     let mut sw = swarm();

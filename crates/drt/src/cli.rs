@@ -92,6 +92,7 @@ const PROFILE_FULL: &[&str] = &[
     "netcheck",
     "numeric",
     "p2p",
+    "parallel",
     "plugins",
     "relay",
     "runtime",
@@ -597,7 +598,7 @@ pub(crate) fn enabled_features() -> Vec<&'static str> {
     feature!("netcheck");
     feature!("numeric");
     feature!("p2p");
-    // Experimental and in no profile, so a build with it is `custom`.
+    // Experimental; `full` carries it.
     feature!("parallel");
     feature!("plugins");
     feature!("relay");

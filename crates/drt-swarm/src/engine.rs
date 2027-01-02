@@ -111,7 +111,7 @@ pub enum Step {
     Parked(WaitSet),
     /// Ran to completion.
     Done,
-    /// Used its turn ([`crate::TURN_INSTRUCTIONS`]) without parking or
+    /// Used its turn ([`crate::TURN_CHECKS`]) without parking or
     /// finishing. Neither parked nor done: [`Instance::continue_turn`] goes
     /// on from the same instruction, and until then the instance is in the
     /// middle of running, so it cannot be snapshotted.
@@ -632,7 +632,7 @@ pub mod diluvium_engine {
         // Every instance takes turns, so a loop that never waits still hands
         // the swarm back its thread, and a kill asked for meanwhile lands
         // between two turns. Not a budget: nothing ends when a turn does.
-        cfg = cfg.turn(crate::TURN_INSTRUCTIONS);
+        cfg = cfg.turn(crate::TURN_CHECKS);
         // The budget goes on only when a bound is stated; 0 is the ABI's
         // "no limit", so an unstated half of a stated budget maps to it.
         if budget.instructions.is_some() || budget.memory_kb.is_some() {

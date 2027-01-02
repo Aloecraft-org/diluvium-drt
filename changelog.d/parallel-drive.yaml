@@ -1,7 +1,8 @@
 added:
   - |
-    Experimental: `DRT_DRIVE_THREADS=N` runs the programs in a `drt
-    start` or `drt run` deployment on N threads within each step. It
-    needs a build with the `parallel` feature, which no profile carries.
-    Without that feature, the split drive runs one program at a time. A
-    step still waits for its slowest program.
+    Experimental: a `drt start` or `drt run` deployment drives its
+    programs on one thread per core within each step. The `full` profile
+    carries the `parallel` feature that does this; `DRT_DRIVE_THREADS=N`
+    picks the count, and `DRT_DRIVE_THREADS=1` is the one-at-a-time drive.
+    Other profiles drive one at a time. A step still waits for its slowest
+    program.

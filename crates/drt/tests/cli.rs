@@ -449,7 +449,7 @@ fn profile_matches_its_manifest() {
         "netcheck",
         "numeric",
         "p2p",
-        // Experimental, in no profile: a build with it reports `custom`.
+        // Experimental; `full` carries it.
         "parallel",
         "plugins",
         // A test dependency expressed as a feature: dev-dependencies cannot be
