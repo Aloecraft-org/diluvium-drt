@@ -1521,7 +1521,7 @@ dependencies = [
 [[package]]
 name = "diluvium"
 version = "0.1.0"
-source = "git+https://github.com/Aloecraft-org/diluvium?tag=v0.17.5-dev.26#176f467f70517d3e55804fb5d2640f3c39efc39f"
+source = "git+https://github.com/Aloecraft-org/diluvium?tag=v0.17.5-dev.27#796a654a5007f3017fab8d66a9c6db189c647328"
 dependencies = [
  "diluvium-sys",
  "rmp-serde",
@@ -1531,7 +1531,7 @@ dependencies = [
 [[package]]
 name = "diluvium-sys"
 version = "0.1.0"
-source = "git+https://github.com/Aloecraft-org/diluvium?tag=v0.17.5-dev.26#176f467f70517d3e55804fb5d2640f3c39efc39f"
+source = "git+https://github.com/Aloecraft-org/diluvium?tag=v0.17.5-dev.27#796a654a5007f3017fab8d66a9c6db189c647328"
 
 [[package]]
 name = "dimpl"

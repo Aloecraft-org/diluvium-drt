@@ -129,7 +129,7 @@ const PROFILE_FULL: &[&str] = &[
 /// what stops it going stale when the pin moves: the changelog records the
 /// pin, the pin is checked against `Cargo.lock` by `script/changelog.py
 /// check`, and this is checked against the changelog.
-const DILUVIUM_VERSION: &str = "0.17.5-dev.26";
+const DILUVIUM_VERSION: &str = "0.17.5-dev.27";
 
 /// What `drt key` can do.
 #[derive(clap::Subcommand)]

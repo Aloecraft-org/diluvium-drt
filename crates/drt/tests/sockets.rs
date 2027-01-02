@@ -37,7 +37,7 @@ use drt_swarm::swarm::Swarm;
 use drt_swarm::InstanceId;
 
 const STEPS: usize = 256;
-const DILUVIUM_VERIFIED: &str = "176f467f70517d3e55804fb5d2640f3c39efc39f";
+const DILUVIUM_VERIFIED: &str = "796a654a5007f3017fab8d66a9c6db189c647328";
 
 /// Held by every test for its whole body: two tests counting one
 /// process's descriptors at once would read each other's sockets.

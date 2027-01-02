@@ -8,8 +8,8 @@
     "density": {
       "agents": 512.0,
       "slot_table_bytes_per_slot": 1632.25,
-      "resident_bytes_per_agent": 96780.0,
-      "resident_peak_per_agent": 96780.0,
+      "resident_bytes_per_agent": 96788.0,
+      "resident_peak_per_agent": 96788.0,
       "supervisor_bytes": 357414.0,
       "rss_bytes_per_agent": 117176.0,
       "hibernated": 512.0,

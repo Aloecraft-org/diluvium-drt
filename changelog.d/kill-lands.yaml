@@ -4,6 +4,7 @@ added:
     never waits, or in recursion with no loop. Every program hands control
     back after 100,000 checks (Diluvium checks at each loop back-jump and
     each call), and a kill is read at the next turn. Built on the Diluvium
-    dev build v0.17.5-dev.26, not a release. A program inside a native
-    connector call, a finalizer, an error handler or its own coroutine can
-    still miss a kill (diluvium issue 68).
+    dev build v0.17.5-dev.27, not a release. A program inside a native
+    connector call, a finalizer or an error handler can still miss a
+    kill (diluvium issue 68). A loop inside the program's own coroutine
+    no longer freezes the deployment; the kill lands there too.

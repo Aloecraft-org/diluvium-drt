@@ -300,12 +300,23 @@ fn a_kill_lands_on_a_child_that_never_waits() {
     // runs one turn (TURN_CHECKS) and hands the thread back, so the
     // parent's kill is read and lands. Before turns the first step here
     // never returned. Runs on the split drive too (DRT_TEST_DRIVE_THREADS).
+    kill_lands_on("while true do pcall(function() while true do end end) end");
+}
+
+#[test]
+fn a_kill_lands_on_a_child_looping_in_its_own_coroutine() {
+    // Before diluvium v0.17.5-dev.27 a turn could not leave a coroutine the
+    // program made, so this child never handed back and the whole swarm,
+    // parent included, froze in its first step.
+    kill_lands_on("local co = coroutine.wrap(function() while true do end end) co()");
+}
+
+fn kill_lands_on(runaway: &str) {
     let mut sw = swarm();
     let root = sw
         .root(SUPERVISOR.as_bytes(), lifecycle_caps(), Budget::default())
         .unwrap();
     sw.step();
-    let runaway = "while true do pcall(function() while true do end end) end";
     push_value(
         &mut sw,
         root,
