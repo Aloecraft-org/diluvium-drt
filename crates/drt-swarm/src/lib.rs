@@ -31,6 +31,7 @@
 //! process-local index would make every stored snapshot untranslatable.
 
 pub mod engine;
+pub mod parallel;
 pub mod pump;
 pub mod refs;
 pub mod snapshot;

@@ -43,8 +43,8 @@ use drt_config::project::{BadNodePath, NodePath};
 use drt_config::{Budget, Numeric, Tier};
 
 use crate::engine::{
-    Engine, Instance, LoadSpec, ProgramBytes, PushOutcome, QueueHandle, RestoreSpec, UsageReport,
-    WaitSet,
+    Engine, EngineError, Instance, LoadSpec, ProgramBytes, PushOutcome, QueueHandle, RestoreSpec,
+    Step, UsageReport, WaitSet,
 };
 use crate::refs::EndpointRef;
 use crate::InstanceId;
@@ -116,6 +116,32 @@ pub trait SwarmHost {
     /// its own resources (hostcalls above all) gates against, the same
     /// question the swarm asks about queues.
     fn drive(&mut self, id: InstanceId, caps: &CapSet, inst: &mut dyn Instance) -> Driven;
+    /// The first half of a split drive (experimental, used when
+    /// [`Swarm::set_drive_threads`] is above 1): the bookkeeping, on the
+    /// swarm's thread. Answer [`Begin::Run`] with the one engine call the
+    /// instance needs, and the swarm makes it, maybe on another thread,
+    /// then hands the result to [`SwarmHost::end`]. The default drives
+    /// whole, here, so a host that never splits is still correct, only
+    /// never parallel.
+    fn begin(&mut self, id: InstanceId, caps: &CapSet, inst: &mut dyn Instance) -> Begin {
+        Begin::Driven(self.drive(id, caps, inst))
+    }
+    /// The second half: what the engine call `begin` asked for answered.
+    /// Only ever called after a `begin` that returned [`Begin::Run`]; the
+    /// default is what [`StepHost`] does with a step, minus its bookkeeping.
+    fn end(
+        &mut self,
+        _id: InstanceId,
+        _caps: &CapSet,
+        _inst: &mut dyn Instance,
+        step: Result<Step, EngineError>,
+    ) -> Driven {
+        match step {
+            Ok(Step::Parked(_)) => Driven::Alive,
+            Ok(Step::Done) => Driven::Exited,
+            Err(e) => Driven::Faulted(e.to_string()),
+        }
+    }
     fn attached(&mut self, _id: InstanceId) {}
     fn detached(&mut self, _id: InstanceId) {}
     /// The slot is gone for good: death, a kill, a subtree torn down.
@@ -143,6 +169,38 @@ pub trait SwarmHost {
     /// is true again. A host with nothing to say reports nothing.
     fn notices(&mut self) -> Vec<(InstanceId, String, Vec<u8>)> {
         Vec::new()
+    }
+}
+
+/// What [`SwarmHost::begin`] decided.
+#[derive(Debug)]
+pub enum Begin {
+    /// Nothing for the engine to do, or the host did it already.
+    Driven(Driven),
+    /// This engine call, then [`SwarmHost::end`] with its result.
+    Run(Resume),
+}
+
+/// The one engine call a drive comes down to. The only part of a drive
+/// that touches nothing but its own instance, which is why it is the part
+/// that may run on another thread.
+#[derive(Debug, Clone, Copy)]
+pub enum Resume {
+    /// `run`: a fresh program's first step.
+    Run,
+    /// `resume` with the queue that fired.
+    Fired(QueueHandle),
+    /// `resume_timeout`: the wait's time ran out.
+    Timeout,
+}
+
+impl Resume {
+    pub fn apply(self, inst: &mut dyn Instance) -> Result<Step, EngineError> {
+        match self {
+            Resume::Run => inst.run(),
+            Resume::Fired(q) => inst.resume(q),
+            Resume::Timeout => inst.resume_timeout(),
+        }
     }
 }
 
@@ -179,15 +237,25 @@ impl StepHost {
 }
 
 impl SwarmHost for StepHost {
-    fn drive(&mut self, id: InstanceId, _caps: &CapSet, inst: &mut dyn Instance) -> Driven {
+    fn drive(&mut self, id: InstanceId, caps: &CapSet, inst: &mut dyn Instance) -> Driven {
+        match self.begin(id, caps, inst) {
+            Begin::Driven(driven) => driven,
+            Begin::Run(resume) => {
+                let step = resume.apply(inst);
+                self.end(id, caps, inst, step)
+            }
+        }
+    }
+
+    fn begin(&mut self, id: InstanceId, _caps: &CapSet, inst: &mut dyn Instance) -> Begin {
         // Cached, or asked for — the second is the restored-instance path,
         // whose park was never returned by anything here.
         let wait = match self.parked.get(&id.0) {
             Some(wait) => Some(*wait),
             None => inst.current_wait(),
         };
-        let step = match wait {
-            None => inst.run(),
+        match wait {
+            None => Begin::Run(Resume::Run),
             Some(wait) => {
                 let ready = |info: crate::engine::QueueStatus| {
                     if wait.for_space {
@@ -202,17 +270,26 @@ impl SwarmHost for StepHost {
                     .copied()
                     .find(|&q| inst.queue_info(q).map(ready).unwrap_or(false));
                 match fired {
-                    Some(q) => inst.resume(q),
-                    None => return Driven::Alive,
+                    Some(q) => Begin::Run(Resume::Fired(q)),
+                    None => Begin::Driven(Driven::Alive),
                 }
             }
-        };
+        }
+    }
+
+    fn end(
+        &mut self,
+        id: InstanceId,
+        _caps: &CapSet,
+        _inst: &mut dyn Instance,
+        step: Result<Step, EngineError>,
+    ) -> Driven {
         match step {
-            Ok(crate::engine::Step::Parked(wait)) => {
+            Ok(Step::Parked(wait)) => {
                 self.parked.insert(id.0, wait);
                 Driven::Alive
             }
-            Ok(crate::engine::Step::Done) => {
+            Ok(Step::Done) => {
                 self.parked.remove(&id.0);
                 Driven::Exited
             }
@@ -331,6 +408,13 @@ pub struct Swarm<H: SwarmHost> {
     unsafe_stdlib: bool,
     unsafe_debug: bool,
     host_identity: Option<String>,
+    /// How many threads drive instances within a step. 1, the default, is
+    /// the classic one-at-a-time loop, unchanged. Above 1 the step uses the
+    /// split drive ([`SwarmHost::begin`] / [`SwarmHost::end`]), and the
+    /// engine calls between them run on [`crate::parallel`]'s pool where
+    /// the build has one.
+    drive_threads: usize,
+    pool: Option<crate::parallel::Pool>,
 }
 
 impl<H: SwarmHost> Swarm<H> {
@@ -369,7 +453,30 @@ impl<H: SwarmHost> Swarm<H> {
             unsafe_stdlib: false,
             unsafe_debug: false,
             host_identity: None,
+            drive_threads: 1,
+            pool: None,
         }
+    }
+
+    /// Drive instances on up to `threads` threads within each step
+    /// (experimental). `1` restores the classic loop exactly. A build
+    /// without threads (the `parallel` feature off, or wasm) still takes
+    /// the split-drive path above 1 but runs it inline, which is how that
+    /// path is tested where there are no threads.
+    ///
+    /// What does not change: every step still ends with every driven
+    /// instance back in its slot, so lifecycle, endpoint routing, wakes and
+    /// the hostcall pump stay on the calling thread, in slot order. What
+    /// does: a stop (exit, fault, budget) is acted on after every instance
+    /// in the step was driven, not between drives, so a child its parent
+    /// kills this step may be driven once more first.
+    pub fn set_drive_threads(&mut self, threads: usize) {
+        self.drive_threads = threads.max(1);
+        self.pool = crate::parallel::Pool::new(self.drive_threads);
+    }
+
+    pub fn drive_threads(&self) -> usize {
+        self.drive_threads
     }
 
     /// Hibernation is on by default; this is a host's opt-out, refused by
@@ -1103,6 +1210,17 @@ impl<H: SwarmHost> Swarm<H> {
                 self.drain(i);
             }
         }
+        if self.drive_threads > 1 {
+            self.drive_split();
+        } else {
+            self.drive_each();
+        }
+        self.alive()
+    }
+
+    /// The classic drive: one instance at a time, each stop acted on
+    /// before the next instance is driven.
+    fn drive_each(&mut self) {
         for i in 0..self.slots.len() {
             let slot = &self.slots[i];
             // A cached instance is not driven: there is nothing to drive. It
@@ -1118,39 +1236,121 @@ impl<H: SwarmHost> Swarm<H> {
                 let inst = slots[i].inst.as_deref_mut().expect("checked above");
                 host.drive(InstanceId(id), &caps, inst)
             };
-            // Driving can free slots (a supervisor may kill its own subtree
-            // through a later host call); re-find before acting.
-            let Some(index) = self.find(InstanceId(id)) else {
+            self.settle_driven(id, driven);
+        }
+    }
+
+    // depth: the split drive (experimental)
+
+    /// The split drive: ask the host what each resident instance needs
+    /// (`begin`, on this thread, in slot order), run every engine call that
+    /// needs running at once on the pool, then hand each result back
+    /// (`end`, this thread, slot order) and act on the stops.
+    fn drive_split(&mut self) {
+        let mut outcomes: Vec<(u32, Option<Driven>, Option<Resume>)> = Vec::new();
+        for i in 0..self.slots.len() {
+            let slot = &self.slots[i];
+            if slot.id == 0 || !slot.alive || slot.inst.is_none() {
                 continue;
-            };
-            match driven {
-                Driven::Alive => {}
-                outcome => {
-                    let parent = self.slots[index].parent;
-                    let inst = self.slots[index].inst.as_deref();
-                    let over = inst.map(|inst| inst.exceeded()).unwrap_or(false);
-                    // Read here, with the instance still alive: the flag is
-                    // the instance's and goes with it, and a supervisor
-                    // asking afterwards would be asking about nothing.
-                    let touched_fast = inst
-                        .map(|inst| inst.numeric_touched_fast())
-                        .unwrap_or(false);
-                    let (what, why) = match (&outcome, over) {
-                        (_, true) => ("exceeded", None),
-                        (Driven::Faulted(msg), false) => ("faulted", Some(msg.clone())),
-                        _ => ("exited", None),
+            }
+            let id = slot.id;
+            let (host, slots) = (&mut self.host, &mut self.slots);
+            let caps = Arc::clone(&slots[i].caps);
+            let inst = slots[i].inst.as_deref_mut().expect("checked above");
+            match host.begin(InstanceId(id), &caps, inst) {
+                Begin::Driven(driven) => outcomes.push((id, Some(driven), None)),
+                Begin::Run(resume) => outcomes.push((id, None, Some(resume))),
+            }
+        }
+        // The jobs borrow their instances out of the table for the length
+        // of the batch; nothing else touches the table meanwhile.
+        let mut steps: Vec<Option<Result<Step, EngineError>>> = Vec::new();
+        {
+            let index = &self.index;
+            let mut wanted: HashMap<usize, Resume> = HashMap::new();
+            for (id, _, resume) in &outcomes {
+                if let (Some(resume), Some(&at)) = (resume, index.get(id)) {
+                    wanted.insert(at, *resume);
+                }
+            }
+            let mut jobs: Vec<crate::parallel::Job<'_>> = self
+                .slots
+                .iter_mut()
+                .enumerate()
+                .filter_map(|(at, slot)| {
+                    let resume = *wanted.get(&at)?;
+                    let inst = slot.inst.as_deref_mut()?;
+                    Some(crate::parallel::Job {
+                        id: slot.id,
+                        inst,
+                        resume,
+                        step: None,
+                    })
+                })
+                .collect();
+            crate::parallel::run(self.pool.as_ref(), &mut jobs);
+            let mut by_id: HashMap<u32, Result<Step, EngineError>> = jobs
+                .into_iter()
+                .filter_map(|job| Some((job.id, job.step?)))
+                .collect();
+            for (id, _, _) in &outcomes {
+                steps.push(by_id.remove(id));
+            }
+        }
+        for ((id, driven, _), step) in outcomes.into_iter().zip(steps) {
+            let driven = match (driven, step) {
+                (Some(driven), _) => driven,
+                (None, Some(step)) => {
+                    let Some(i) = self.find(InstanceId(id)) else {
+                        continue;
                     };
-                    // What it pushed before it stopped still goes. A held
-                    // message, if any, is lost with the slot.
-                    self.route_slot(index);
-                    self.kill_subtree(InstanceId(id), false);
-                    if parent != 0 {
-                        self.emit_stop(parent, what, id, why.as_deref(), touched_fast);
-                    }
+                    let (host, slots) = (&mut self.host, &mut self.slots);
+                    let caps = Arc::clone(&slots[i].caps);
+                    let Some(inst) = slots[i].inst.as_deref_mut() else {
+                        continue;
+                    };
+                    host.end(InstanceId(id), &caps, inst, step)
+                }
+                (None, None) => continue,
+            };
+            self.settle_driven(id, driven);
+        }
+    }
+
+    /// Act on what driving one instance said: nothing if it is alive,
+    /// otherwise route what it pushed, end its subtree, and tell its parent.
+    fn settle_driven(&mut self, id: u32, driven: Driven) {
+        // Driving can free slots (a supervisor may kill its own subtree
+        // through a later host call); re-find before acting.
+        let Some(index) = self.find(InstanceId(id)) else {
+            return;
+        };
+        match driven {
+            Driven::Alive => {}
+            outcome => {
+                let parent = self.slots[index].parent;
+                let inst = self.slots[index].inst.as_deref();
+                let over = inst.map(|inst| inst.exceeded()).unwrap_or(false);
+                // Read here, with the instance still alive: the flag is
+                // the instance's and goes with it, and a supervisor
+                // asking afterwards would be asking about nothing.
+                let touched_fast = inst
+                    .map(|inst| inst.numeric_touched_fast())
+                    .unwrap_or(false);
+                let (what, why) = match (&outcome, over) {
+                    (_, true) => ("exceeded", None),
+                    (Driven::Faulted(msg), false) => ("faulted", Some(msg.clone())),
+                    _ => ("exited", None),
+                };
+                // What it pushed before it stopped still goes. A held
+                // message, if any, is lost with the slot.
+                self.route_slot(index);
+                self.kill_subtree(InstanceId(id), false);
+                if parent != 0 {
+                    self.emit_stop(parent, what, id, why.as_deref(), touched_fast);
                 }
             }
         }
-        self.alive()
     }
 
     /// Drain one instance's lifecycle queue. The capability check is here

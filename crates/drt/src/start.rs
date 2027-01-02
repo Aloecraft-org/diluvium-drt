@@ -44,9 +44,9 @@ use drt_config::RootConfig;
 use drt_connector::Dispatcher;
 use drt_platform::clock::Instant;
 use drt_swarm::engine::diluvium_engine::DiluviumEngine;
-use drt_swarm::engine::{Instance, QueueStatus, Step, WaitSet};
+use drt_swarm::engine::{EngineError, Instance, QueueStatus, Step, WaitSet};
 use drt_swarm::pump::PumpHost;
-use drt_swarm::swarm::{Driven, Swarm, SwarmHost};
+use drt_swarm::swarm::{Begin, Driven, Resume, Swarm, SwarmHost};
 
 /// Who the runtime itself is, when it delivers into the root node.
 ///
@@ -72,6 +72,10 @@ use crate::listen::Acceptor;
 /// bounded by it; idle cost is one step per tick. Event-driven wakeups
 /// arrive with the listeners, which is when a socket exists to select on.
 pub const IDLE_TICK: Duration = Duration::from_millis(1);
+
+/// The environment variable that turns on the experimental parallel drive
+/// for `drt start` and `drt run`: a thread count above 1.
+pub const DRIVE_THREADS_ENV: &str = "DRT_DRIVE_THREADS";
 
 /// `StepHost` with a clock: resume a parked instance when a waited queue is
 /// ready, or when its own stated timeout has elapsed — whichever comes
@@ -213,7 +217,17 @@ fn ready(wait: &WaitSet, info: QueueStatus) -> bool {
 }
 
 impl SwarmHost for DeployHost {
-    fn drive(&mut self, id: InstanceId, _caps: &CapSet, inst: &mut dyn Instance) -> Driven {
+    fn drive(&mut self, id: InstanceId, caps: &CapSet, inst: &mut dyn Instance) -> Driven {
+        match self.begin(id, caps, inst) {
+            Begin::Driven(driven) => driven,
+            Begin::Run(resume) => {
+                let step = resume.apply(inst);
+                self.end(id, caps, inst, step)
+            }
+        }
+    }
+
+    fn begin(&mut self, id: InstanceId, _caps: &CapSet, inst: &mut dyn Instance) -> Begin {
         let park = match self.parked.get(&id.0) {
             Some(Park {
                 wait: Some(wait),
@@ -233,15 +247,15 @@ impl SwarmHost for DeployHost {
                 None => None,
                 Some(wait) => match self.arm(&wait) {
                     Ok(deadline) => Some((wait, deadline)),
-                    Err(why) => return self.fault(id, why),
+                    Err(why) => return Begin::Driven(self.fault(id, why)),
                 },
             },
         };
         self.tick += 1;
-        let step = match park {
+        match park {
             None => {
                 self.active.insert(id.0, self.tick);
-                inst.run()
+                Begin::Run(Resume::Run)
             }
             Some((wait, deadline)) => {
                 let fired = wait
@@ -252,14 +266,14 @@ impl SwarmHost for DeployHost {
                 match fired {
                     Some(q) => {
                         self.active.insert(id.0, self.tick);
-                        inst.resume(q)
+                        Begin::Run(Resume::Fired(q))
                     }
                     // A queue firing beats the timeout when both are true on
                     // the same tick — the message was there first as far as
                     // anyone can observe, and answering it loses nothing.
                     None if deadline.is_some_and(|d| Instant::now() >= d) => {
                         self.active.insert(id.0, self.tick);
-                        inst.resume_timeout()
+                        Begin::Run(Resume::Timeout)
                     }
                     None => {
                         // Arm it, if this is the first sight of it (the
@@ -272,11 +286,20 @@ impl SwarmHost for DeployHost {
                                 deadline,
                             },
                         );
-                        return Driven::Alive;
+                        Begin::Driven(Driven::Alive)
                     }
                 }
             }
-        };
+        }
+    }
+
+    fn end(
+        &mut self,
+        id: InstanceId,
+        _caps: &CapSet,
+        _inst: &mut dyn Instance,
+        step: Result<Step, EngineError>,
+    ) -> Driven {
         match step {
             Ok(step) => self.note(id, step),
             Err(e) => self.fault(id, e.to_string()),
@@ -846,6 +869,9 @@ fn deployment(
         None => DeployHost::new(),
     };
     let mut sw = Swarm::new(engine, PumpHost::new(host, dispatcher));
+    if let Some(threads) = drive_threads_from_env() {
+        sw.set_drive_threads(threads);
+    }
     let root = sw
         // The root's numeric bounds are the deployment's ceiling, and
         // every child attenuates from them -- the same shape as the budget
@@ -858,6 +884,21 @@ fn deployment(
         )
         .map_err(|e| format!("the root program would not start: {e}"))?;
     Ok((sw, root))
+}
+
+/// `DRT_DRIVE_THREADS`, the experimental parallel drive
+/// (`Swarm::set_drive_threads`). An environment variable rather than a
+/// config field on purpose: the experiment is for benchmarking, and a
+/// config field would be a promise. Unset, empty or unparsable: `None`,
+/// the classic one-at-a-time drive. A build without the `parallel`
+/// feature reads it too, and drives the split path inline.
+fn drive_threads_from_env() -> Option<usize> {
+    std::env::var(DRIVE_THREADS_ENV)
+        .ok()?
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .filter(|n| *n > 1)
 }
 
 /// The text a request that outlived its grace is refused with. The C's,

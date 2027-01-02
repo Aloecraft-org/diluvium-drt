@@ -16,6 +16,8 @@ drt-config = { workspace = true }
 drt-hostcall = { workspace = true }
 drt-connector = { workspace = true }
 diluvium = { workspace = true, optional = true }
+# Only for the experimental `parallel` feature: the split drive's pool.
+rayon = { version = "1", optional = true }
 
 [features]
 # The one v1 Engine impl: current diluvium, statically linked. On by
@@ -38,6 +40,10 @@ engine-diluvium = ["dep:diluvium"]
 # existed (doc/Plan-2026-09.md §1, principle 4). It implies the engine: a
 # numeric tier with no core to put it in is not a build.
 numeric = ["engine-diluvium", "diluvium/numeric"]
+# Experimental: drive a step's instances on a thread pool
+# (`Swarm::set_drive_threads`). Native only; on wasm it compiles to the
+# inline path. Off by default, so no shipped profile carries it.
+parallel = ["dep:rayon"]
 
 [dev-dependencies]
 # Only the pump's own tests define a connector; the crate proper never does.

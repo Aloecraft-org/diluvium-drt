@@ -383,6 +383,9 @@ wireguard = ["drt-net/wireguard", "dep:gotatun", "dep:ipnetwork", "dep:base64", 
 # measured at +75 KB on a native embedder; `slim` and `wasi` stay without
 # it. `buildinfo`'s `features` says which a binary has, read off the core.
 numeric = ["drt-swarm/numeric"]
+# Experimental: `DRT_DRIVE_THREADS=N` drives a step's instances on N
+# threads (drt-swarm's `parallel`). In no profile; native only.
+parallel = ["drt-swarm/parallel"]
 # The `webrtc` block inside `drt start`: a browser reaches this process
 # directly over a data channel and the host carries Wisp v1 streams to the
 # block's scope (src/webrtc.rs, doc/BrowserAccess.md). In `full` by the
