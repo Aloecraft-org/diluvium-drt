@@ -265,3 +265,19 @@ this baseline is captured rather than quoted.
 **So: compare DRT against this file, never against the numbers in
 `doc/Benchmarks.md`.** Re-capture it whenever the machine or the diluvium
 revision changes.
+
+## Experimental: the parallel drive and ego-proc actors
+
+Not in diluvium's `swarm_bench`, so there is no C baseline. Each file
+compares DRT with itself on the same machine.
+
+- [`parallel-run.json`](parallel-run.json): `cargo run --release -p
+  drt-bench --features parallel -- --json --only <cpu|neighbour|light>
+  --repeat 5`. The swarm is run with 1, 2 and 4 drive threads
+  (`Swarm::set_drive_threads`). `cpu` is 64 loop jobs on 8 agents,
+  `neighbour` is one long job beside 8 one-step jobs, and `light` is the
+  16-byte echo.
+- [`ego-actor-run.json`](ego-actor-run.json): `bench/ego-actor`, the
+  same workloads with one diluvium instance per ego-proc actor, on a
+  4-worker tokio runtime. It is its own workspace because ego_proc's build
+  needs `protoc`. It is a median of five runs by hand.
