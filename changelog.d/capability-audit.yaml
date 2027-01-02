@@ -1,0 +1,14 @@
+added:
+  - |
+    The root program can watch every hostcall made below it, allowed or
+    refused. `host.call('capabilities/audit', {queue = 'audit'})` starts
+    it, gated on `host:capabilities/audit`; each call by any descendant
+    then arrives on the root's `audit` queue as `{event = 'capability',
+    seq, node, id, call, capability, verdict, stage, status, detail}`.
+    `verdict` is `allowed` or `refused`; `stage` is `grant`, `wiring` or
+    `connector`, so a path outside an `fs` grant's scope shows as refused
+    by the connector. `refused_only = true` reports refusals alone,
+    `args = true` copies each call's arguments in, and `{stop = true}`
+    ends the watch. A spawned instance is refused even when it holds the
+    grant, so the audit cannot be handed down. The root's own calls are
+    not reported.
