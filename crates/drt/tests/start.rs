@@ -631,6 +631,76 @@ mod parking {
     }
 }
 
+/// `exec/run` parks like `rest` does: its child runs on a thread of its
+/// own, so a child program's slow command holds up only that program. The
+/// same measurement as [`parking`], with `sleep` in place of a slow server.
+#[cfg(all(
+    unix,
+    feature = "listen",
+    feature = "connector-exec",
+    feature = "connector-time"
+))]
+mod exec_parking {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
+
+    /// How long the child's command runs: the length of the stall refused.
+    const COMMAND: Duration = Duration::from_millis(600);
+
+    /// The root spawns a child whose one act is `sleep`, then parks itself
+    /// for longer. The child parks forever if the call fails, so a
+    /// deployment that drains is one whose command came back.
+    const PROGRAM: &str = "local child = host.spawn{\n\
+           code = [[\n\
+             local v, st = host.try('exec/run', {argv = {'sleep', '0.6'}})\n\
+             if st ~= 'ok' or v.status ~= 0 then queue.wait({queue.declare('never', {capacity = 1})}) end\n\
+           ]],\n\
+           caps = {'host:exec/run'},\n\
+           budget = {instructions = 5000000},\n\
+         }\n\
+         local idle = queue.declare('idle', {capacity = 1})\n\
+         queue.wait({idle}, 900)\n";
+
+    #[test]
+    fn a_running_command_does_not_stall_the_deployment() {
+        let cfg = config_with_source(
+            PROGRAM,
+            r#", "caps": [{"capability": "lifecycle"}, {"capability": "host:time"}, {"capability": "host:exec/run"}],
+                "connectors": {"time": {}, "exec": {}},
+                "budget": {"instructions": 50000000}"#,
+        );
+        let registry = drt::connectors::wire_connectors(&cfg).unwrap();
+        let bound = drt::listen::bind(&[]).unwrap();
+
+        let passes: Arc<Mutex<Vec<Instant>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen = passes.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let outcome =
+                start::serve_with_observer(&cfg, Dispatcher::new(registry), bound, move |_, _| {
+                    seen.lock().unwrap().push(Instant::now())
+                });
+            let _ = tx.send(outcome);
+        });
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("the deployment did not drain: the child's command never came back")
+            .unwrap();
+
+        let passes = passes.lock().unwrap();
+        let longest = passes
+            .windows(2)
+            .map(|w| w[1].duration_since(w[0]))
+            .max()
+            .unwrap_or_default();
+        assert!(
+            longest < COMMAND / 2,
+            "the drive loop stood still for {longest:?} during a {COMMAND:?} command: \
+             exec/run blocked the thread instead of parking in the pump"
+        );
+    }
+}
+
 /// The polled acceptor (doc/Wasm.md M6) is what wasip2 serves with: no
 /// threads, non-blocking sockets stepped from the drive loop. It is
 /// compiled natively so the same bridge can be proven here, through the

@@ -121,6 +121,11 @@ queue depths, residency, health — behind `drt ps` / `drt ps --caps <id>`, a
 grant-gated hostcall, and (later) Lab. SSH principals (§9) are nodes in the
 same tree.
 
+The root program may also watch every hostcall made below it:
+`capabilities/audit {queue}`, gated on `host:capabilities/audit` and refused
+to any spawned instance, puts one event per call on that queue (`node`,
+`call`, `capability`, `verdict` allowed or refused, `stage`, `status`).
+
 ## 7. Connectors
 
 One trait, several backings, zero distinctions at the call site:

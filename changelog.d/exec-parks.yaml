@@ -1,0 +1,8 @@
+changed:
+  - |
+    A running `exec/run` command now holds up only the program that
+    called it. The command runs on a thread of its own and the call
+    parks in the hostcall pump, as `rest`, `ssh` and `ssmtp` calls
+    already do, so every other program keeps running while it waits.
+    A caller that dies or is stopped before the command ends has the
+    command's process tree killed then, not at the deadline.

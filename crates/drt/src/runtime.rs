@@ -39,10 +39,9 @@
 //! runtime and needs none; `wasi` and `web` have no threads to drive one
 //! and no connector that would ask.
 //!
-//! `exec` is not helped by this and is not meant to be: its body is
-//! `std::process`, which has no future to park. It stalls the loop for the
-//! child's lifetime, as its own doc says, until it is moved onto
-//! `spawn_blocking` — a separate change.
+//! `exec` needs none of this: it runs its child on a thread of its own and
+//! parks on a future of its own (`connectors/exec`), so it parks under a
+//! build with no runtime as well.
 
 /// Enter the ambient runtime on this thread for as long as the guard lives.
 /// The drive loops hold it across their whole run.

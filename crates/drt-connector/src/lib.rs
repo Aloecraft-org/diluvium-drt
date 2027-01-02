@@ -22,6 +22,7 @@ use drt_hostcall::{salvage_token, Reply, Request, Token};
 /// was just handed.
 pub use drt_hostcall::Status;
 
+pub mod audit;
 pub mod handles;
 pub use handles::{Caller, HandleId, Handles, NoSuchHandle};
 
@@ -39,6 +40,11 @@ pub use handles::{Caller, HandleId, Handles, NoSuchHandle};
 pub struct Asker<'a> {
     pub caller: Caller,
     pub grants: &'a [Scope],
+    /// Some grant that permits this call carries no scope. What that means
+    /// is the connector's: for `fs` it is the whole wiring, so a scoped
+    /// grant beside it narrows nothing; for `crypto/derive` it names no
+    /// labels, and `grants` alone is the answer.
+    pub unscoped: bool,
 }
 
 /// Something a connector has to say to an owner unprompted: a message for
@@ -164,6 +170,27 @@ pub trait Connector: Send + Sync {
     /// `connectors/` is and none of them has to say.
     fn backing(&self) -> Backing {
         Backing::Builtin
+    }
+
+    /// Does `child`, a scope a spawn states on `capability`, fit inside
+    /// `parent`, the scope on a grant the spawning instance holds it under
+    /// (`None` for a grant with none)? `wiring` is this family's wiring
+    /// scope, for a connector whose grant scopes are places within it.
+    ///
+    /// Asked at spawn, before the child exists, so a scope that does not
+    /// fit is a refusal by name and never a puzzling `denied` at a call.
+    /// The default lets a child restate its parent's scope exactly and
+    /// nothing else ([`drt_caps::identical_scope`]): safe whatever a scope
+    /// means here, and a connector takes a rule of its own when it has one.
+    fn narrows(
+        &self,
+        capability: &str,
+        wiring: Option<&Scope>,
+        parent: Option<&Scope>,
+        child: &Scope,
+    ) -> Result<(), String> {
+        let _ = (capability, wiring);
+        drt_caps::identical_scope(parent, child)
     }
 
     /// Answer one call. `call` is the full name (`"fs/read"`), already gated:
@@ -305,6 +332,27 @@ impl Registry {
         }
     }
 
+    /// [`Connector::narrows`] for a capability by name: the connector wired
+    /// for its family answers, and a capability no connector answers
+    /// (`queue:`, `peer:`, an unwired family) takes
+    /// [`drt_caps::identical_scope`].
+    pub fn narrows(
+        &self,
+        capability: &str,
+        parent: Option<&Scope>,
+        child: &Scope,
+    ) -> Result<(), String> {
+        match capability
+            .strip_prefix("host:")
+            .and_then(|call| self.resolve(call))
+        {
+            Some(w) => w
+                .connector
+                .narrows(capability, w.scope.as_ref(), parent, child),
+            None => drt_caps::identical_scope(parent, child),
+        }
+    }
+
     fn resolve(&self, call: &str) -> Option<&Wired> {
         let family = call.split('/').next().unwrap_or(call);
         self.wired.get(family)
@@ -321,6 +369,7 @@ impl Registry {
 pub struct Dispatcher {
     registry: Registry,
     grants: Option<Arc<dyn GrantDesk>>,
+    audit: Arc<audit::Audit>,
 }
 
 impl Dispatcher {
@@ -328,6 +377,7 @@ impl Dispatcher {
         Dispatcher {
             registry,
             grants: None,
+            audit: Arc::default(),
         }
     }
 
@@ -371,6 +421,7 @@ impl Dispatcher {
     /// Called from the host's death hook and never from its hibernation
     /// hook — `SwarmHost::released`, not `detached` (§2.4).
     pub fn release(&self, caller: &Caller) -> Vec<String> {
+        self.audit.unwatch(caller);
         self.registry
             .wired
             .values()
@@ -391,12 +442,26 @@ impl Dispatcher {
 
     /// Everything every connector has to tell an owner unprompted (§3.4),
     /// name order.
+    /// Does a scope a spawn states fit inside the parent's? See
+    /// [`Registry::narrows`].
+    pub fn narrows(
+        &self,
+        capability: &str,
+        parent: Option<&Scope>,
+        child: &Scope,
+    ) -> Result<(), String> {
+        self.registry.narrows(capability, parent, child)
+    }
+
     pub fn notices(&self) -> Vec<Notice> {
-        self.registry
+        let mut out: Vec<Notice> = self
+            .registry
             .wired
             .values()
             .flat_map(|w| w.connector.notices())
-            .collect()
+            .collect();
+        out.extend(self.audit.notices());
+        out
     }
 
     /// Answer one drained request against one guest's capability set, with
@@ -442,25 +507,36 @@ impl Dispatcher {
             }
         };
         let cap = call_capability(&req.call);
+        // Taken before the decision so a refusal is reported like a call
+        // that went through (`audit.rs`). `None` unless a root is watching.
+        let ticket = self
+            .audit
+            .ticket(caller, caps, &req.call, &cap, req.args.as_ref());
+        let answered = |ticket: Option<audit::Ticket>, stage: &str, reply: Reply| {
+            if let Some(t) = ticket {
+                t.settle(stage, &reply.status, reply.detail.as_deref());
+            }
+            Routed::Answered(reply)
+        };
         if !caps.holds(&cap) {
-            return Routed::Answered(Reply::denied(
-                req.tok,
-                format!("'{}' is outside this instance's grants", req.call),
-            ));
+            return answered(
+                ticket,
+                "grant",
+                Reply::denied(
+                    req.tok,
+                    format!("'{}' is outside this instance's grants", req.call),
+                ),
+            );
         }
         // The scope on each grant that lets this call through, for a
         // connector that scopes per node. Collected here because only the
         // dispatcher holds the capability set, and collected as values so
         // the call can be parked without borrowing the set that routed it.
-        let grants: Vec<Scope> = caps
-            .grants()
-            .iter()
-            .filter(|g| {
-                matches!(g.effect, drt_caps::Effect::Grant)
-                    && drt_caps::implies(&g.capability, &cap)
-            })
-            .filter_map(|g| g.scope.clone())
-            .collect();
+        let permitting = caps.grants().iter().filter(|g| {
+            matches!(g.effect, drt_caps::Effect::Grant) && drt_caps::implies(&g.capability, &cap)
+        });
+        let unscoped = permitting.clone().any(|g| g.scope.is_none());
+        let grants: Vec<Scope> = permitting.filter_map(|g| g.scope.clone()).collect();
         // The menu, answered here because only the dispatcher holds both
         // halves of the answer: what is wired, and what this instance may
         // reach. The C host wires it as a connector (`dhost.c`,
@@ -468,26 +544,59 @@ impl Dispatcher {
         // `host:capabilities/list`, and an auditor granted that and nothing
         // else can report what a swarm reaches without reaching any of it.
         if req.call == CAPABILITIES_LIST {
-            return Routed::Answered(Reply::ok(req.tok, self.capabilities(caps)));
+            return answered(
+                ticket,
+                "connector",
+                Reply::ok(req.tok, self.capabilities(caps)),
+            );
         }
         // The other half of consent.md §10, and here for the same reason.
         if req.call == REQUEST_GRANT {
-            return Routed::Answered(self.request_grant(caps, req.tok, req.args.as_ref()));
+            let reply = self.request_grant(caps, req.tok, req.args.as_ref());
+            return answered(ticket, "connector", reply);
+        }
+        // The audit itself: answered here because only the dispatcher sees
+        // every call, and gated twice -- the grant above, and `audit.rs`'s
+        // rule that only a provenance root may watch.
+        if req.call == CAPABILITIES_AUDIT {
+            let stop = req
+                .args
+                .as_ref()
+                .and_then(|a| a.as_map())
+                .and_then(|m| m.iter().find(|(k, _)| k.as_str() == Some("stop")))
+                .and_then(|(_, v)| v.as_bool())
+                .unwrap_or(false);
+            let reply = if stop {
+                self.audit.unwatch(&caller);
+                Reply::ok(req.tok, rmpv::Value::Boolean(true))
+            } else {
+                match self.audit.watch(caller, caps, req.args.as_ref()) {
+                    Ok(v) => Reply::ok(req.tok, v),
+                    Err(why) => Reply::denied(req.tok, why),
+                }
+            };
+            return answered(ticket, "grant", reply);
         }
         let Some(wired) = self.registry.resolve(&req.call) else {
-            return Routed::Answered(Reply::denied(
-                req.tok,
-                format!("no connector is wired for '{}' in this process", req.call),
-            ));
+            return answered(
+                ticket,
+                "wiring",
+                Reply::denied(
+                    req.tok,
+                    format!("no connector is wired for '{}' in this process", req.call),
+                ),
+            );
         };
         Routed::Call(PendingCall {
             caller,
             grants,
+            unscoped,
             tok: req.tok,
             call: req.call,
             args: req.args,
             connector: Arc::clone(&wired.connector),
             scope: wired.scope.clone(),
+            ticket,
         })
     }
 }
@@ -499,6 +608,10 @@ pub const CAPABILITIES_LIST: &str = "capabilities/list";
 /// alone reports without being able to ask — an auditor and a petitioner are
 /// different grants.
 pub const REQUEST_GRANT: &str = "capabilities/request_grant";
+/// The capability audit (`audit.rs`): the root program watching every call
+/// made below it, allowed or refused. Its own name, not under `list`, so an
+/// inventory grant is not a surveillance grant.
+pub const CAPABILITIES_AUDIT: &str = "capabilities/audit";
 
 /// Where a grant request goes, and what the root's ceiling is.
 ///
@@ -680,11 +793,13 @@ pub enum Routed {
 pub struct PendingCall {
     caller: Caller,
     grants: Vec<Scope>,
+    unscoped: bool,
     tok: Token,
     call: String,
     args: Option<rmpv::Value>,
     connector: Arc<dyn Connector>,
     scope: Option<Scope>,
+    ticket: Option<audit::Ticket>,
 }
 
 impl PendingCall {
@@ -725,17 +840,20 @@ impl PendingCall {
         let PendingCall {
             caller,
             grants,
+            unscoped,
             tok,
             call,
             args,
             connector,
             scope,
+            ticket,
         } = self;
         let asker = Asker {
             caller,
             grants: &grants,
+            unscoped,
         };
-        match connector.call_as(&asker, &call, args, scope.as_ref()).await {
+        let reply = match connector.call_as(&asker, &call, args, scope.as_ref()).await {
             Ok(value) => {
                 let mut blobs = Vec::new();
                 let value = drt_hostcall::lift_columns(value, &mut blobs);
@@ -750,7 +868,11 @@ impl PendingCall {
                 Status::Denied => Reply::denied(tok, e.detail),
                 _ => Reply::error(tok, e.detail),
             },
+        };
+        if let Some(t) = ticket {
+            t.settle("connector", &reply.status, reply.detail.as_deref());
         }
+        reply
     }
 }
 

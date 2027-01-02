@@ -39,6 +39,10 @@
 //!     that name; `mount_point` defaults to the volume root.
 //!   - places, [`PlacesScope`]: `{base, places: [{path, access}], typed,
 //!     max_bytes}`, over the host's filesystem.
+//! - What a grant may narrow a wiring to: [`Limit`], a grant scope of
+//!   `"path"` or `{scope, access}`, a place named the way the program
+//!   names its paths. A spawn checks it fits inside the parent's with
+//!   [`Connector::narrows`]; each call is held to the caller's (issue 172).
 //! - What a place allows: [`Access::parse`].
 //! - Configurable: `DEFAULT_MAX_BYTES`, [`DEFAULT_VOLUME`], and the
 //!   spellings of an access: [`ACCESS_READ`], [`ACCESS_WRITE`] (a place
@@ -50,7 +54,7 @@ use std::sync::{Arc, Mutex};
 use serde::Deserialize;
 
 use drt_caps::{Scope, ScopeType};
-use drt_connector::{CallError, CallResult, Connector};
+use drt_connector::{Asker, CallError, CallResult, Connector};
 use drt_platform::fs::Backend;
 
 const DEFAULT_MAX_BYTES: u64 = 1024 * 1024;
@@ -718,6 +722,203 @@ impl Jail {
     }
 }
 
+// depth: a grant's scope, narrower than the wiring
+
+/// What a grant scope says: a place inside the wiring, named the way the
+/// program names its paths, and what may be done there. `"in"` or
+/// `{scope = "in", access = "readwrite"}`.
+///
+/// The wiring stays the place the process granted; this only says which
+/// part of it one instance may use. So a child sees the same names its
+/// parent does, fewer of them, and cannot tell it is not the root.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LimitSpec {
+    scope: String,
+    #[serde(default)]
+    access: Option<String>,
+}
+
+/// A grant scope, resolved through the wiring's jail.
+#[derive(Debug, Clone)]
+pub struct Limit {
+    root: PathBuf,
+    access: Access,
+}
+
+impl Limit {
+    /// The place a grant scope names, and its access. Read when the scope
+    /// does not parse.
+    fn spec(scope: &Scope) -> Result<(String, Access), String> {
+        let spec: LimitSpec = match scope.0.as_str() {
+            Some(path) => LimitSpec {
+                scope: path.to_string(),
+                access: None,
+            },
+            None => rmpv::ext::from_value(scope.0.clone())
+                .map_err(|e| format!("an fs grant scope is \"path\" or {{scope, access?}}: {e}"))?,
+        };
+        let access = Access::parse(spec.access.as_deref()).map_err(|other| {
+            format!(
+                "an fs grant's access must be \"{ACCESS_READ}\", \"{ACCESS_WRITE}\" or \
+                 \"{ACCESS_READWRITE}\" (got '{other}')"
+            )
+        })?;
+        Ok((spec.scope, access))
+    }
+
+    /// Resolve a grant scope inside `jail`. The place must be there, and
+    /// the wiring must allow what the scope asks there.
+    fn open(jail: &Jail, scope: &Scope) -> Result<Limit, String> {
+        let (path, access) = Limit::spec(scope)?;
+        let (root, wired) = match jail {
+            Jail::Scope(sc, fs) => (
+                sc.locate(&**fs, &path, true).map_err(Refusal::sentence)?,
+                Access::of_scope(sc),
+            ),
+            Jail::Places(places, fs, claims) => {
+                let real = places.real(&**fs, &path)?;
+                if fs.metadata(&real).is_err() {
+                    return Err(format!("'{path}' is not there"));
+                }
+                let wired = places
+                    .access(&**fs, claims, &real)
+                    .ok_or_else(|| format!("'{path}' is outside what this program was granted"))?;
+                (real, wired)
+            }
+        };
+        if !wired.covers(access) {
+            return Err(format!("'{path}' is granted for less than this scope asks"));
+        }
+        Ok(Limit { root, access })
+    }
+
+    /// What every limit holding `real` allows together, or `None` when no
+    /// limit holds it.
+    fn access(limits: &[Limit], real: &Path) -> Option<Access> {
+        limits
+            .iter()
+            .filter(|l| real.starts_with(&l.root))
+            .map(|l| l.access)
+            .reduce(Access::with)
+    }
+}
+
+/// A path outside every grant scope the calling instance holds. `denied`,
+/// as one outside the wiring is: nobody looked.
+fn unscoped_path(path: &str) -> CallError {
+    CallError::denied(format!("'{path}' is outside this instance's fs grant"))
+}
+
+/// A jail and, for an instance whose grants narrow it, the limits it is
+/// held to. `None` is the whole wiring.
+struct Bounded {
+    jail: Jail,
+    limits: Option<Vec<Limit>>,
+}
+
+impl Bounded {
+    fn fs(&self) -> &dyn Backend {
+        self.jail.fs()
+    }
+
+    fn max_bytes(&self) -> u64 {
+        self.jail.max_bytes()
+    }
+
+    fn locate(
+        &self,
+        call: &str,
+        path: &str,
+        writes: bool,
+        must_exist: bool,
+    ) -> Result<PathBuf, CallError> {
+        let real = self.jail.locate(call, path, writes, must_exist)?;
+        let Some(limits) = &self.limits else {
+            return Ok(real);
+        };
+        match Limit::access(limits, &real) {
+            None => Err(unscoped_path(path)),
+            Some(held) if writes && !held.writes => Err(CallError::denied(format!(
+                "'{path}' is in this instance's fs grant for reading, and '{call}' writes"
+            ))),
+            Some(held) if !writes && !held.reads => Err(CallError::denied(format!(
+                "'{path}' is in this instance's fs grant for writing, and '{call}' reads"
+            ))),
+            Some(_) => Ok(real),
+        }
+    }
+
+    /// A program may not move what it was granted, or anything holding it.
+    fn is_granted_root(&self, real: &Path) -> bool {
+        self.jail.is_granted_root(real)
+            || self
+                .limits
+                .iter()
+                .flatten()
+                .any(|l| l.root.starts_with(real))
+    }
+
+    /// Where a path is, for `fs/stat` and `fs/claim`: `None` when it is
+    /// inside the wiring and its directory is not there.
+    fn real(&self, path: &str) -> Result<Option<PathBuf>, CallError> {
+        match &self.jail {
+            Jail::Scope(sc, fs) => match sc.locate(&**fs, path, false) {
+                Ok(real) => Ok(Some(real)),
+                Err(Refusal::Outside(why)) => Err(CallError::denied(why)),
+                Err(Refusal::Unresolved(_)) => Ok(None),
+            },
+            Jail::Places(places, fs, _) => {
+                places.real(&**fs, path).map(Some).map_err(CallError::new)
+            }
+        }
+    }
+
+    /// What the limits allow at `path`, refusing one outside them all.
+    fn held(&self, limits: &[Limit], path: &str) -> Result<Access, CallError> {
+        self.real(path)?
+            .and_then(|real| Limit::access(limits, &real))
+            .ok_or_else(|| unscoped_path(path))
+    }
+
+    fn stat(&self, path: &str) -> CallResult {
+        let Some(limits) = &self.limits else {
+            return self.jail.stat(path);
+        };
+        let held = self.held(limits, path)?;
+        let rmpv::Value::Map(entries) = self.jail.stat(path)? else {
+            unreachable!("Jail::stat answers a map");
+        };
+        Ok(rmpv::Value::Map(
+            entries
+                .into_iter()
+                .map(|(k, v)| {
+                    let narrowed = match k.as_str() {
+                        Some("readable") => Some(held.reads),
+                        Some("writable") => Some(held.writes),
+                        _ => None,
+                    };
+                    match narrowed {
+                        Some(allowed) => (k, (v.as_bool() == Some(true) && allowed).into()),
+                        None => (k, v),
+                    }
+                })
+                .collect(),
+        ))
+    }
+
+    fn claim(&self, path: &str, asked: Access) -> CallResult {
+        if let Some(limits) = &self.limits {
+            if !self.held(limits, path)?.covers(asked) {
+                return Err(CallError::denied(format!(
+                    "'{path}' is in this instance's fs grant for less than this asks"
+                )));
+            }
+        }
+        self.jail.claim(path, asked)
+    }
+}
+
 // depth: a volume scope
 
 /// An aloelite volume, as a scope names it.
@@ -931,15 +1132,87 @@ impl Connector for FsConnector {
         })
     }
 
+    /// A child's scope fits when it resolves inside the wiring to a place
+    /// under its parent's, asking no more access there. A parent grant
+    /// with no scope holds the whole wiring.
+    fn narrows(
+        &self,
+        _capability: &str,
+        wiring: Option<&Scope>,
+        parent: Option<&Scope>,
+        child: &Scope,
+    ) -> Result<(), String> {
+        let jail = self.jail(wiring)?;
+        let inner = Limit::open(&jail, child)?;
+        let Some(parent) = parent else {
+            return Ok(());
+        };
+        let outer = Limit::open(&jail, parent)?;
+        if !inner.root.starts_with(&outer.root) {
+            return Err(format!(
+                "'{}' is not inside '{}', the parent's",
+                Limit::spec(child)?.0,
+                Limit::spec(parent)?.0
+            ));
+        }
+        if !outer.access.covers(inner.access) {
+            return Err(format!(
+                "'{}' asks more access than the parent's grant there",
+                Limit::spec(child)?.0
+            ));
+        }
+        Ok(())
+    }
+
     async fn call(
         &self,
         call: &str,
         args: Option<rmpv::Value>,
         scope: Option<&Scope>,
     ) -> CallResult {
-        let jail = Grant::parse(scope)
-            .and_then(|g| g.open(&self.fs, &self.volumes, &self.claims))
-            .map_err(CallError::new)?;
+        self.answer(call, args, scope, None)
+    }
+
+    /// Held to the caller's grant scopes, unless some grant that lets the
+    /// call through carries none: that one holds the whole wiring.
+    async fn call_as(
+        &self,
+        asker: &Asker<'_>,
+        call: &str,
+        args: Option<rmpv::Value>,
+        scope: Option<&Scope>,
+    ) -> CallResult {
+        let grants = (!asker.unscoped && !asker.grants.is_empty()).then_some(asker.grants);
+        self.answer(call, args, scope, grants)
+    }
+}
+
+impl FsConnector {
+    fn jail(&self, scope: Option<&Scope>) -> Result<Jail, String> {
+        Grant::parse(scope).and_then(|g| g.open(&self.fs, &self.volumes, &self.claims))
+    }
+
+    fn answer(
+        &self,
+        call: &str,
+        args: Option<rmpv::Value>,
+        scope: Option<&Scope>,
+        grants: Option<&[Scope]>,
+    ) -> CallResult {
+        let jail = self.jail(scope).map_err(CallError::new)?;
+        let limits = match grants {
+            None => None,
+            Some(grants) => Some(
+                grants
+                    .iter()
+                    .map(|g| Limit::open(&jail, g))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| {
+                        CallError::denied(format!("{call}: this instance's fs grant: {e}"))
+                    })?,
+            ),
+        };
+        let jail = Bounded { jail, limits };
         let fs = jail.fs();
         let need_args = |what: &str| -> Result<rmpv::Value, CallError> {
             args.clone()
@@ -948,7 +1221,7 @@ impl Connector for FsConnector {
         // A read-only scope refuses a writing call for what it is, before
         // it reads what the call names. Places decide per path, in `locate`.
         if let (Jail::Scope(sc, _), "fs/write" | "fs/remove" | "fs/move" | "fs/mkdir") =
-            (&jail, call)
+            (&jail.jail, call)
         {
             if !sc.writable() {
                 return Err(CallError::new(format!(

@@ -53,6 +53,7 @@ fn call(
     let asker = Asker {
         caller,
         grants: &[],
+        unscoped: false,
     };
     drive(c.call_as(&asker, name, Some(a), None)).map_err(|e| e.to_string())
 }
@@ -179,6 +180,7 @@ fn a_claim_is_matched_on_the_caller_not_the_request() {
     let asker = Asker {
         caller: stranger,
         grants: &[],
+        unscoped: false,
     };
     let mut waiting = start(&c, &asker, "socket/claim", args(vec![]));
     assert!(
@@ -205,6 +207,7 @@ fn an_unnamed_claim_waits_and_takes_the_oldest() {
     let asker = Asker {
         caller: child,
         grants: &[],
+        unscoped: false,
     };
     let mut waiting = start(&c, &asker, "socket/claim", args(vec![]));
     assert!(poll_once(&mut waiting).is_pending(), "no offer yet");
@@ -279,6 +282,7 @@ fn a_death_on_either_side_sweeps_the_offer() {
     let asker = Asker {
         caller: Caller::Node(4),
         grants: &[],
+        unscoped: false,
     };
     let mut waiting = start(&c, &asker, "socket/claim", args(vec![]));
     assert!(
@@ -351,6 +355,7 @@ fn a_pending_read_on_a_claimed_handle_answers_no_such_handle() {
     let asker = Asker {
         caller: Caller::Node(1),
         grants: &[],
+        unscoped: false,
     };
     let mut reading = start(
         &c,

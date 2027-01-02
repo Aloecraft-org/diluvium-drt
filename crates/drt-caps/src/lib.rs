@@ -147,6 +147,25 @@ pub enum AttenuationError {
     NotHeldByParent { capability: String },
     #[error("the parent denies '{capability}' and the child does not; a deny may only grow")]
     DenyDropped { capability: String },
+    #[error("'{capability}': {detail}; a scope may only narrow")]
+    ScopeNotHeld { capability: String, detail: String },
+}
+
+/// A narrowing rule: does `child`, stated on `capability`, fit inside
+/// `parent`, the scope on a covering parent grant (`None` for none)?
+pub type Narrows<'a> = dyn Fn(&str, Option<&Scope>, &Scope) -> Result<(), String> + 'a;
+
+/// The narrowing rule a capability with no rule of its own gets: a child
+/// may restate exactly the scope a parent grant carries, and nothing else.
+/// Safe whatever the scope means, and enough to pass a scope on unchanged,
+/// so a connector can take a rule of its own later without anything
+/// written against this one breaking.
+pub fn identical_scope(parent: Option<&Scope>, child: &Scope) -> Result<(), String> {
+    if parent == Some(child) {
+        Ok(())
+    } else {
+        Err("this capability takes no scope narrower than its parent's, only the same one".into())
+    }
 }
 
 /// An instance's capability set with its provenance: who granted it,
@@ -251,13 +270,87 @@ impl CapSet {
         by: Principal,
         grants: Vec<Grant>,
     ) -> Result<Arc<CapSet>, AttenuationError> {
-        for g in grants.iter().filter(|g| g.effect == Effect::Grant) {
+        self.attenuate_scoped(holder, by, grants, &|_, parent, child| {
+            identical_scope(parent, child)
+        })
+    }
+
+    /// [`CapSet::attenuate_held_by`], with scopes attenuated as names are.
+    ///
+    /// A child grant that states a scope needs a parent grant that covers
+    /// its name *and* whose scope `narrows` says the child's fits inside:
+    /// `narrows(capability, parent_scope, child_scope)`. What "fits inside"
+    /// means is the capability's to say (a subtree for `fs`), so the rule
+    /// is handed in; [`identical_scope`] is the one for a capability that
+    /// has none.
+    ///
+    /// A child grant that states no scope keeps its parent's: it becomes
+    /// one grant per covering parent grant, each with that grant's scope
+    /// or none. Naming a capability therefore never reaches further than
+    /// the parent reached with it, and a program that named capabilities
+    /// before scopes could be stated is unchanged by it.
+    pub fn attenuate_scoped(
+        self: &Arc<Self>,
+        holder: Option<Principal>,
+        by: Principal,
+        grants: Vec<Grant>,
+        narrows: &Narrows<'_>,
+    ) -> Result<Arc<CapSet>, AttenuationError> {
+        let mut out: Vec<Grant> = Vec::with_capacity(grants.len());
+        let push = |out: &mut Vec<Grant>, g: Grant| {
+            if !out.contains(&g) {
+                out.push(g);
+            }
+        };
+        for g in grants {
+            if g.effect == Effect::Deny {
+                push(&mut out, g);
+                continue;
+            }
             if !self.may_grant(&g.capability) {
                 return Err(AttenuationError::NotHeldByParent {
-                    capability: g.capability.clone(),
+                    capability: g.capability,
                 });
             }
+            let covering = self
+                .grants
+                .iter()
+                .filter(|p| p.effect == Effect::Grant && implies(&p.capability, &g.capability));
+            match &g.scope {
+                None => {
+                    for parent in covering {
+                        push(
+                            &mut out,
+                            Grant {
+                                effect: Effect::Grant,
+                                capability: g.capability.clone(),
+                                scope: parent.scope.clone(),
+                            },
+                        );
+                    }
+                }
+                Some(child) => {
+                    let mut why = None;
+                    let fits = covering.into_iter().any(|parent| {
+                        match narrows(&g.capability, parent.scope.as_ref(), child) {
+                            Ok(()) => true,
+                            Err(e) => {
+                                why.get_or_insert(e);
+                                false
+                            }
+                        }
+                    });
+                    if !fits {
+                        return Err(AttenuationError::ScopeNotHeld {
+                            capability: g.capability,
+                            detail: why.unwrap_or_else(|| "no parent grant covers it".into()),
+                        });
+                    }
+                    push(&mut out, g);
+                }
+            }
         }
+        let grants = out;
         for parent_deny in self.grants.iter().filter(|g| g.effect == Effect::Deny) {
             let covered = grants
                 .iter()
@@ -651,5 +744,109 @@ mod peer_tests {
                 "{role} is covered by the family pattern"
             );
         }
+    }
+
+    /// A prefix rule for the tests below: a child scope fits when it is a
+    /// string starting with the parent's, and an unscoped parent holds all.
+    fn under(_: &str, parent: Option<&Scope>, child: &Scope) -> Result<(), String> {
+        let child = child.0.as_str().ok_or("not a string")?;
+        match parent {
+            None => Ok(()),
+            Some(Scope(p)) if p.as_str().is_some_and(|p| child.starts_with(p)) => Ok(()),
+            Some(_) => Err(format!("'{child}' is outside the parent's scope")),
+        }
+    }
+
+    fn root_node(grants: Vec<Grant>) -> Arc<CapSet> {
+        CapSet::root_held_by(Principal("root".into()), grants)
+    }
+
+    fn spawn(parent: &Arc<CapSet>, grants: Vec<Grant>) -> Result<Arc<CapSet>, AttenuationError> {
+        parent.attenuate_scoped(
+            Some(Principal("root/c".into())),
+            Principal("root".into()),
+            grants,
+            &under,
+        )
+    }
+
+    /// Issue 172: a child names a scope inside its parent's and gets it;
+    /// one outside, or one under a grant the rule refuses, is refused by
+    /// the capability's name.
+    #[test]
+    fn a_child_scope_must_fit_inside_its_parents() {
+        let root = root_node(vec![Grant::grant("host:fs/*").with_scope("box/".into())]);
+        let child = spawn(
+            &root,
+            vec![Grant::grant("host:fs/read").with_scope("box/in/".into())],
+        )
+        .expect("a subtree narrows");
+        assert_eq!(child.grants()[0].scope, Some(Scope("box/in/".into())));
+
+        let e = spawn(
+            &root,
+            vec![Grant::grant("host:fs/read").with_scope("etc/".into())],
+        )
+        .unwrap_err();
+        match e {
+            AttenuationError::ScopeNotHeld { capability, detail } => {
+                assert_eq!(capability, "host:fs/read");
+                assert!(detail.contains("outside"), "{detail}");
+            }
+            other => panic!("{other}"),
+        }
+
+        // And at any depth: the grandchild is held to the child's scope,
+        // not the root's.
+        let e = spawn(
+            &child,
+            vec![Grant::grant("host:fs/read").with_scope("box/out/".into())],
+        )
+        .unwrap_err();
+        assert!(matches!(e, AttenuationError::ScopeNotHeld { .. }), "{e}");
+    }
+
+    /// Naming a capability keeps every scope the parent held it under, and
+    /// an unscoped parent grant stays unscoped: nothing widens and nothing
+    /// written before scopes could be stated changes.
+    #[test]
+    fn a_name_without_a_scope_keeps_its_parents() {
+        let root = root_node(vec![
+            Grant::grant("host:fs/*").with_scope("a/".into()),
+            Grant::grant("host:fs/read").with_scope("b/".into()),
+            Grant::grant("host:time"),
+        ]);
+        let child = spawn(
+            &root,
+            vec![Grant::grant("host:fs/read"), Grant::grant("host:time")],
+        )
+        .unwrap();
+        let scopes: Vec<_> = child
+            .grants()
+            .iter()
+            .map(|g| (&g.capability[..], g.scope.clone()))
+            .collect();
+        assert_eq!(
+            scopes,
+            [
+                ("host:fs/read", Some(Scope("a/".into()))),
+                ("host:fs/read", Some(Scope("b/".into()))),
+                ("host:time", None),
+            ]
+        );
+    }
+
+    /// With no rule of its own a capability passes its scope on only as it
+    /// is, which is what `attenuate_held_by` does.
+    #[test]
+    fn with_no_rule_only_the_same_scope_passes() {
+        let root = root_node(vec![
+            Grant::grant("host:crypto/derive").with_scope("room:*".into())
+        ]);
+        let same = vec![Grant::grant("host:crypto/derive").with_scope("room:*".into())];
+        assert!(root.attenuate(Principal("root".into()), same).is_ok());
+        let other = vec![Grant::grant("host:crypto/derive").with_scope("room:1".into())];
+        let e = root.attenuate(Principal("root".into()), other).unwrap_err();
+        assert!(matches!(e, AttenuationError::ScopeNotHeld { .. }), "{e}");
     }
 }

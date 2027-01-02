@@ -1,0 +1,24 @@
+added:
+  - |
+    `host.spawn` takes a grant in a capability list the way a root
+    config does, `{capability, scope?}`, beside a bare name. For `fs` the
+    scope is a place inside the wiring, named as the program names its
+    paths: `{capability = 'host:fs/read', scope = 'in'}`, or
+    `scope = {scope = 'in', access = 'readwrite'}`. The child sees the
+    same names its parent does and reaches only those under `in`; a path
+    outside is `denied`. A scope that does not fit inside the parent's
+    (another place, `..` out of it, more access than the parent or the
+    wiring allows, a place that is not there) refuses the spawn, naming
+    the capability. Issue 172.
+changed:
+  - |
+    A capability named in a spawn without a scope keeps every scope the
+    parent holds it under, at any depth. For `fs` that is what happened
+    before. For `crypto/derive` and the aloecrypt keyed calls a child
+    named that way now gets its parent's label patterns, where it used
+    to get none; a child that states patterns must state exactly its
+    parent's until those connectors have a narrowing rule of their own.
+  - |
+    An `fs` grant scope in a root config, which was accepted and ignored,
+    now narrows the root the same way. A connector with no narrowing rule
+    lets a child restate its parent's scope exactly and nothing more.

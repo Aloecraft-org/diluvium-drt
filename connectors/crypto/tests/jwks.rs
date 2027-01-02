@@ -69,6 +69,7 @@ fn call(sc: &Scope, name: &str, a: rmpv::Value) -> Result<rmpv::Value, String> {
     let asker = Asker {
         caller: Caller::Node(1),
         grants: &[],
+        unscoped: false,
     };
     pollster::block_on(c.call_as(&asker, name, Some(a), Some(sc))).map_err(|e| e.to_string())
 }

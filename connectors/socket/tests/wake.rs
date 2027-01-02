@@ -40,6 +40,7 @@ fn call(c: &SocketConnector, caller: Caller, name: &str, a: rmpv::Value) -> rmpv
     let asker = Asker {
         caller,
         grants: &[],
+        unscoped: false,
     };
     drive(c.call_as(&asker, name, Some(a), None)).unwrap()
 }
