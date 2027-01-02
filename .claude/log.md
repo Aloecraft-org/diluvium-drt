@@ -774,3 +774,24 @@ Open, for the owner: this loosens a rule that was chosen on purpose, so
 the pull request waits for him and is not in the merge queue. The answer
 does not say which `typ` a token had; a program that must tell an access
 token from an ID token reads it from the claims.
+
+## 2027-01-01, release: keep v0.8.1-dev.104 when old dev builds are pruned
+
+Plan: Discofetch's installer downloads v0.8.1-dev.104 by name, and the prune
+deletes it once ten newer dev builds exist. Exempt it by name.
+
+Done: `DEV_PINNED` beside `DEV_KEEP` in `release.yml`'s prune step, and the
+line in `doc/doc_old/Release.md` that says what is kept. The step was run with
+a stand-in `gh`, never against the real releases.
+
+Learned: the prune is whatever `release.yml` the building ref carries, so a dev
+build cut from a branch without this can still delete dev.104.
+
+Next: `.github/` is an owner path, so the pull request targets `main` and waits
+for the owner; then `main` is merged into `dev`. When the installer moves to
+another build, change the name in `DEV_PINNED`.
+
+Same pull request, 2027-01-02: `DEV_PINNED` also names v0.8.1-dev.106, which
+the installer moves to next, and v0.8.1-dev.102, which the live installer
+still downloads (read from the site that day). Drop a name once the live
+installer is past it.
