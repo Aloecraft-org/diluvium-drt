@@ -185,6 +185,7 @@ fn call(
     let asker = Asker {
         caller,
         grants: &[],
+        unscoped: false,
     };
     let args = rmpv::Value::Map(args.into_iter().map(|(k, v)| (k.into(), v)).collect());
     pollster::block_on(c.call_as(&asker, target, Some(args), Some(scope)))

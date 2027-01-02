@@ -74,6 +74,7 @@ fn call(
     let asker = Asker {
         caller,
         grants: &[],
+        unscoped: false,
     };
     let args = rmpv::Value::Map(args.into_iter().map(|(k, v)| (k.into(), v)).collect());
     // A waker that never fires: the dispatcher polls, so this does too.

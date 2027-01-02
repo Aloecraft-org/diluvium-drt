@@ -45,6 +45,7 @@ fn call(
     let asker = Asker {
         caller,
         grants: &[],
+        unscoped: false,
     };
     drive(c.call_as(&asker, name, Some(a), None)).map_err(|e| e.to_string())
 }

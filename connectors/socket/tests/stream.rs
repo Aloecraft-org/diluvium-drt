@@ -55,6 +55,7 @@ fn call(
     let asker = Asker {
         caller,
         grants: &[],
+        unscoped: false,
     };
     drive(c.call_as(&asker, name, Some(a), scope)).map_err(|e| e.to_string())
 }
@@ -125,6 +126,7 @@ fn accept_probe(c: &SocketConnector, listener: u64) {
     let asker = Asker {
         caller: Caller::Root,
         grants: &[],
+        unscoped: false,
     };
     let fut = c.call_as(
         &asker,

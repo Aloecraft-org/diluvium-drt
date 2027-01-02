@@ -296,6 +296,15 @@ impl<H: SwarmHost> PumpHost<H> {
 }
 
 impl<H: SwarmHost> SwarmHost for PumpHost<H> {
+    fn narrows(
+        &self,
+        capability: &str,
+        parent: Option<&drt_caps::Scope>,
+        child: &drt_caps::Scope,
+    ) -> Result<(), String> {
+        self.dispatcher.narrows(capability, parent, child)
+    }
+
     fn drive(&mut self, id: InstanceId, caps: &CapSet, inst: &mut dyn Instance) -> Driven {
         self.pump.poll();
         self.pump.pump(id, caps, &self.dispatcher, inst);

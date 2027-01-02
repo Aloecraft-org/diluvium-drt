@@ -141,6 +141,21 @@ pub trait SwarmHost {
     /// instance gone, or cached without `wake_on_message` — is dropped
     /// exactly as any such push is; the host says the thing again when it
     /// is true again. A host with nothing to say reports nothing.
+    /// Does `child`, a scope a spawn states on `capability`, fit inside
+    /// `parent`, the scope on the parent's grant (`None` for none)? Asked at
+    /// spawn. A host with connectors asks the one wired for the family; one
+    /// without lets a child restate its parent's scope exactly and nothing
+    /// else, which is safe whatever the scope means.
+    fn narrows(
+        &self,
+        capability: &str,
+        parent: Option<&drt_caps::Scope>,
+        child: &drt_caps::Scope,
+    ) -> Result<(), String> {
+        let _ = capability;
+        drt_caps::identical_scope(parent, child)
+    }
+
     fn notices(&mut self) -> Vec<(InstanceId, String, Vec<u8>)> {
         Vec::new()
     }
@@ -1231,8 +1246,8 @@ impl<H: SwarmHost> Swarm<H> {
             self.emit(parent_id, "denied", 0, Some("no code in the spawn request"));
             return;
         };
-        let names = match field_caps(request) {
-            Ok(names) => names,
+        let mut grants = match field_caps(request) {
+            Ok(grants) => grants,
             Err(()) => {
                 self.emit(parent_id, "denied", 0, Some("malformed caps"));
                 return;
@@ -1241,7 +1256,6 @@ impl<H: SwarmHost> Swarm<H> {
         // Attenuation, before anything is built: a denied spawn costs
         // nothing and leaves nothing behind. The named capability comes back
         // in the event so the requester knows which grant was refused.
-        let mut grants: Vec<Grant> = names.iter().map(|n| Grant::grant(n.clone())).collect();
         // Parent denies are carried automatically: a spawn request names
         // capabilities, and a name must never shed a deny.
         grants.extend(
@@ -1271,10 +1285,15 @@ impl<H: SwarmHost> Swarm<H> {
             }
         };
         let parent_caps = Arc::clone(&self.slots[parent_index].caps);
-        let child_caps = match parent_caps.attenuate_held_by(
+        // A scope the child states is checked by whoever knows what the
+        // scope means: the host, which for a pump is the connector wired
+        // for that family.
+        let host = &self.host;
+        let child_caps = match parent_caps.attenuate_scoped(
             Some(Principal(child_path.to_string())),
             Principal(self.slots[parent_index].path.to_string()),
             grants,
+            &|capability, parent, child| host.narrows(capability, parent, child),
         ) {
             Ok(set) => set,
             Err(drt_caps::AttenuationError::NotHeldByParent { capability }) => {
@@ -1773,10 +1792,13 @@ fn field_numeric(request: &rmpv::Value) -> Numeric {
 }
 
 /// The `caps` array. Absent is an empty set; so is an empty map, because an
-/// empty Lua table is a map on the wire. A non-empty map, a non-array, an
-/// over-long name, or too many entries is malformed — refused rather than
-/// silently taken as nothing.
-fn field_caps(request: &rmpv::Value) -> Result<Vec<String>, ()> {
+/// empty Lua table is a map on the wire. An entry is a capability name, or
+/// a grant in the root config's shape, `{capability, scope?, effect?}`, so
+/// a spawn states a scope the way a root does (issue 172). A non-empty
+/// map, a non-array, an entry of neither shape, an over-long name, or too
+/// many entries is malformed — refused rather than silently taken as
+/// nothing.
+fn field_caps(request: &rmpv::Value) -> Result<Vec<Grant>, ()> {
     let Some(value) = field(request, "caps") else {
         return Ok(Vec::new());
     };
@@ -1793,18 +1815,21 @@ fn field_caps(request: &rmpv::Value) -> Result<Vec<String>, ()> {
     if entries.len() > MAX_CAPS {
         return Err(());
     }
-    let mut names = Vec::with_capacity(entries.len());
+    let mut grants = Vec::with_capacity(entries.len());
     for entry in entries {
-        let rmpv::Value::String(s) = entry else {
-            return Err(());
+        let grant = match entry {
+            rmpv::Value::String(s) => {
+                Grant::grant(String::from_utf8_lossy(s.as_bytes()).into_owned())
+            }
+            rmpv::Value::Map(_) => rmpv::ext::from_value::<Grant>(entry.clone()).map_err(|_| ())?,
+            _ => return Err(()),
         };
-        let bytes = s.as_bytes();
-        if bytes.is_empty() || bytes.len() >= MAX_CAP_LEN {
+        if grant.capability.is_empty() || grant.capability.len() >= MAX_CAP_LEN {
             return Err(());
         }
-        names.push(String::from_utf8_lossy(bytes).into_owned());
+        grants.push(grant);
     }
-    Ok(names)
+    Ok(grants)
 }
 
 fn check_grant_names(grants: &[Grant]) -> Result<(), String> {

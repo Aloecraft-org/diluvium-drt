@@ -244,6 +244,7 @@ fn pid_seen_by(c: &PluginConnector, caller: Caller) -> u64 {
     let asker = Asker {
         caller,
         grants: &[],
+        unscoped: false,
     };
     let answer = pollster::block_on(c.call_as(&asker, "echo/pid", None, None)).expect("an answer");
     answer
@@ -364,6 +365,7 @@ fn call_as(
     let asker = Asker {
         caller,
         grants: &[],
+        unscoped: false,
     };
     pollster::block_on(c.call_as(&asker, target, args, None))
 }
